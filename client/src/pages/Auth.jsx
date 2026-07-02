@@ -1,0 +1,62 @@
+import { useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import api from "../api";
+import { useAuth } from "../context/AuthContext";
+
+export default function Auth() {
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState(params.get("mode") === "register" ? "register" : "login");
+  const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", role: "bidder" });
+  const [err, setErr] = useState("");
+  const { signIn } = useAuth();
+  const nav = useNavigate();
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  const submit = async () => {
+    setErr("");
+    try {
+      const { data } = await api.post(`/auth/${mode}`, form);
+      signIn(data.token, data.user);
+      nav(data.user.role === "admin" ? "/admin" : data.user.role === "seller" ? "/seller" : "/bidder");
+    } catch (e) { setErr(e.response?.data?.error || "Something went wrong."); }
+  };
+
+  return (
+    <div className="max-w-md mx-auto px-4 py-14">
+      <div className="card p-7">
+        <h1 className="font-display text-3xl text-cream mb-1">{mode === "login" ? "Welcome back" : "Join the lane"}</h1>
+        <p className="text-sand/70 text-sm mb-6">
+          {mode === "login" ? "Sign in to your HaloBid account." : "New accounts are reviewed by our team before you can trade."}
+        </p>
+        {mode === "register" && (
+          <>
+            <label className="label">Full name</label>
+            <input className="input mb-4" value={form.name} onChange={set("name")} placeholder="Kwame Asante" />
+            <label className="label">Phone</label>
+            <input className="input mb-4" value={form.phone} onChange={set("phone")} placeholder="024 000 0000" />
+            <label className="label">I want to</label>
+            <div className="grid grid-cols-2 gap-2 mb-4">
+              {["bidder", "seller"].map((r) => (
+                <button key={r} onClick={() => setForm({ ...form, role: r })}
+                  className={`rounded-xl border py-2.5 capitalize ${form.role === r ? "border-gold text-gold" : "border-line text-sand"}`}>
+                  {r === "bidder" ? "Bid on items" : "Sell items"}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        <label className="label">Email</label>
+        <input className="input mb-4" value={form.email} onChange={set("email")} placeholder="you@example.com" />
+        <label className="label">Password</label>
+        <input type="password" className="input mb-5" value={form.password} onChange={set("password")}
+          onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="••••••••" />
+        {err && <p className="text-sold text-sm mb-3">{err}</p>}
+        <button className="btn-gold w-full" onClick={submit}>{mode === "login" ? "Sign in" : "Create account"}</button>
+        <button className="text-sand/70 text-sm mt-4 hover:text-gold w-full"
+          onClick={() => setMode(mode === "login" ? "register" : "login")}>
+          {mode === "login" ? "New here? Create an account" : "Already registered? Sign in"}
+        </button>
+      </div>
+    </div>
+  );
+}
