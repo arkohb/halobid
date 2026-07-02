@@ -17,15 +17,18 @@ export default function Auth() {
     try {
       const { data } = await api.post(`/auth/${mode}`, form);
       signIn(data.token, data.user);
-      nav(data.user.role === "admin" ? "/admin" : data.user.role === "seller" ? "/seller" : "/bidder");
+      const u = data.user;
+      if (u.role === "admin") nav("/admin");
+      else if (!u.kyc_submitted) nav("/kyc");
+      else nav(u.role === "seller" ? "/seller" : "/bidder");
     } catch (e) { setErr(e.response?.data?.error || "Something went wrong."); }
   };
 
   return (
     <div className="max-w-md mx-auto px-4 py-14">
       <div className="card p-7">
-        <h1 className="font-display text-3xl text-cream mb-1">{mode === "login" ? "Welcome back" : "Join the lane"}</h1>
-        <p className="text-sand/70 text-sm mb-6">
+        <h1 className="font-display text-3xl text-ink mb-1">{mode === "login" ? "Welcome back" : "Join the lane"}</h1>
+        <p className="text-sand text-sm mb-6">
           {mode === "login" ? "Sign in to your HaloBid account." : "New accounts are reviewed by our team before you can trade."}
         </p>
         {mode === "register" && (
@@ -38,7 +41,7 @@ export default function Auth() {
             <div className="grid grid-cols-2 gap-2 mb-4">
               {["bidder", "seller"].map((r) => (
                 <button key={r} onClick={() => setForm({ ...form, role: r })}
-                  className={`rounded-xl border py-2.5 capitalize ${form.role === r ? "border-gold text-gold" : "border-line text-sand"}`}>
+                  className={`rounded-xl border py-2.5 capitalize ${form.role === r ? "border-gold text-goldBright" : "border-line text-sand"}`}>
                   {r === "bidder" ? "Bid on items" : "Sell items"}
                 </button>
               ))}
@@ -52,7 +55,7 @@ export default function Auth() {
           onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="••••••••" />
         {err && <p className="text-sold text-sm mb-3">{err}</p>}
         <button className="btn-gold w-full" onClick={submit}>{mode === "login" ? "Sign in" : "Create account"}</button>
-        <button className="text-sand/70 text-sm mt-4 hover:text-gold w-full"
+        <button className="text-sand text-sm mt-4 hover:text-goldBright w-full"
           onClick={() => setMode(mode === "login" ? "register" : "login")}>
           {mode === "login" ? "New here? Create an account" : "Already registered? Sign in"}
         </button>

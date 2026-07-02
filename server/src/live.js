@@ -1,6 +1,6 @@
 import db from "./db.js";
 
-const BID_WINDOW_MS = 15000;   // timer resets to 15s on every bid (anti-snipe)
+const BID_WINDOW_MS = 30000;   // timer resets to 30s on every bid — one full ring rotation
 const FIRST_LOT_MS = 30000;    // first look at a lot: 30s
 const PAUSE_MS = 7000;         // gap between lots (shows SOLD / PASSED stamp)
 
@@ -110,6 +110,7 @@ export function placeBid(io, eventId, user) {
   if (!s || s.phase !== "running") return { error: "No lot is open for bidding." };
   if (user.role !== "bidder" || user.status !== "verified")
     return { error: "Only verified bidders can bid." };
+  if (!user.kyc_submitted) return { error: "Complete KYC verification before bidding." };
   if (!user.deposit_paid) return { error: "Pay your bidder deposit to unlock bidding." };
   if (s.leaderId === user.id) return { error: "You are already the high bidder." };
 

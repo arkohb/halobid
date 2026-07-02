@@ -16,11 +16,11 @@ seedAdmin();
 
 const app = express();
 app.use(cors({ origin: [CLIENT_URL, "http://localhost:5173"], credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: "35mb" }));
 
 const sign = (u) => jwt.sign({ id: u.id }, JWT_SECRET, { expiresIn: "7d" });
 const getUser = (id) =>
-  db.prepare("SELECT id,name,email,phone,role,status,deposit_paid FROM users WHERE id=?").get(id);
+  db.prepare("SELECT id,name,email,phone,role,status,deposit_paid,kyc_submitted,id_type,id_number FROM users WHERE id=?").get(id);
 
 function auth(req, res, next) {
   const token = (req.headers.authorization || "").replace("Bearer ", "");
@@ -61,6 +61,18 @@ app.post("/api/auth/login", (req, res) => {
 
 app.get("/api/auth/me", auth, (req, res) => res.json({ user: req.user }));
 
+app.post("/api/auth/kyc", auth, (req, res) => {
+  const { id_type, id_number, id_image } = req.body;
+  const types = ["Ghana Card", "Passport", "Driver's License", "Voter ID"];
+  if (!types.includes(id_type)) return res.status(400).json({ error: "Choose a valid ID type." });
+  if (!id_number || id_number.length < 5) return res.status(400).json({ error: "Enter your full ID number." });
+  if (!id_image || !id_image.startsWith("data:image")) return res.status(400).json({ error: "Attach a clear photo of your ID." });
+  if (id_image.length > 3_000_000) return res.status(400).json({ error: "ID photo is too large — retake or crop it." });
+  db.prepare("UPDATE users SET id_type=?, id_number=?, id_image=?, kyc_submitted=1 WHERE id=?")
+    .run(id_type, id_number, id_image, req.user.id);
+  res.json({ ok: true });
+});
+
 /* ---------- Public events ---------- */
 app.get("/api/events", (req, res) => {
   const events = db.prepare("SELECT * FROM events ORDER BY starts_at").all();
@@ -68,17 +80,23 @@ app.get("/api/events", (req, res) => {
   res.json(events.map((e) => ({ ...e, lot_count: count.get(e.id).c })));
 });
 app.get("/api/events/:id/lots", (req, res) => {
-  res.json(
-    db.prepare(
-      `SELECT l.*, u.name seller_name FROM lots l JOIN users u ON u.id=l.seller_id
-       WHERE l.event_id=? AND l.status IN ('approved','sold','passed') ORDER BY l.lot_order, l.id`
-    ).all(req.params.id)
-  );
+  const rows = db.prepare(
+    `SELECT l.id, l.title, l.description, l.start_price, l.status, l.final_price, l.images, l.image_url,
+            u.name seller_name FROM lots l JOIN users u ON u.id=l.seller_id
+     WHERE l.event_id=? AND l.status IN ('approved','sold','passed') ORDER BY l.lot_order, l.id`
+  ).all(req.params.id);
+  res.json(rows.map(({ images, ...r }) => ({ ...r, thumb: images ? JSON.parse(images)[0] : r.image_url || null })));
+});
+
+app.get("/api/lots/:id/images", (req, res) => {
+  const lot = db.prepare("SELECT images, image_url FROM lots WHERE id=?").get(req.params.id);
+  if (!lot) return res.status(404).json({ error: "Lot not found." });
+  res.json(lot.images ? JSON.parse(lot.images) : lot.image_url ? [lot.image_url] : []);
 });
 
 /* ---------- Admin ---------- */
 app.get("/api/admin/users", auth, requireRole("admin"), (req, res) => {
-  res.json(db.prepare("SELECT id,name,email,phone,role,status,deposit_paid,created_at FROM users WHERE role!='admin' ORDER BY created_at DESC").all());
+  res.json(db.prepare("SELECT id,name,email,phone,role,status,deposit_paid,kyc_submitted,id_type,id_number,id_image,created_at FROM users WHERE role!='admin' ORDER BY created_at DESC").all());
 });
 app.post("/api/admin/users/:id/status", auth, requireRole("admin"), (req, res) => {
   const status = req.body.status === "verified" ? "verified" : "rejected";
@@ -105,12 +123,15 @@ app.post("/api/admin/lots/:id/status", auth, requireRole("admin"), (req, res) =>
 
 /* ---------- Seller ---------- */
 app.post("/api/seller/lots", auth, requireRole("seller"), (req, res) => {
+  if (!req.user.kyc_submitted) return res.status(403).json({ error: "Complete KYC verification before listing items." });
   if (req.user.status !== "verified") return res.status(403).json({ error: "Your account is awaiting verification." });
-  const { event_id, title, description, image_url, start_price, reserve_price } = req.body;
+  const { event_id, title, description, images, start_price, reserve_price } = req.body;
   if (!event_id || !title || !start_price) return res.status(400).json({ error: "Event, title and starting price are required." });
+  let imgs = Array.isArray(images) ? images.slice(0, 10) : [];
+  imgs = imgs.filter((i) => typeof i === "string" && i.startsWith("data:image") && i.length < 2_000_000);
   const info = db.prepare(
-    "INSERT INTO lots (event_id,seller_id,title,description,image_url,start_price,reserve_price) VALUES (?,?,?,?,?,?,?)"
-  ).run(event_id, req.user.id, title, description || "", image_url || "", Number(start_price), Number(reserve_price || 0));
+    "INSERT INTO lots (event_id,seller_id,title,description,image_url,images,start_price,reserve_price) VALUES (?,?,?,?,?,?,?,?)"
+  ).run(event_id, req.user.id, title, description || "", imgs[0] || "", JSON.stringify(imgs), Number(start_price), Number(reserve_price || 0));
   res.json({ id: info.lastInsertRowid });
 });
 app.get("/api/seller/lots", auth, requireRole("seller"), (req, res) => {
@@ -181,6 +202,33 @@ app.get("/api/payments/verify/:reference", auth, async (req, res) => {
   }
   db.prepare("UPDATE payments SET status='failed' WHERE id=?").run(p.id);
   res.json({ ok: false });
+});
+
+/* ---------- Receipts ---------- */
+app.get("/api/receipts/:lotId", auth, (req, res) => {
+  const lot = db.prepare(
+    `SELECT l.*, e.title event_title, s.name seller_name, w.name buyer_name, w.email buyer_email, w.phone buyer_phone
+     FROM lots l JOIN events e ON e.id=l.event_id JOIN users s ON s.id=l.seller_id JOIN users w ON w.id=l.winner_id
+     WHERE l.id=? AND l.status='sold'`
+  ).get(req.params.lotId);
+  if (!lot) return res.status(404).json({ error: "Receipt not found." });
+  const allowed = req.user.role === "admin" || req.user.id === lot.winner_id || req.user.id === lot.seller_id;
+  if (!allowed) return res.status(403).json({ error: "Not allowed." });
+  if (!lot.paid) return res.status(400).json({ error: "This item hasn't been paid for yet." });
+  const pay = db.prepare(
+    "SELECT * FROM payments WHERE lot_id=? AND type='invoice' AND status='success' ORDER BY id DESC"
+  ).get(lot.id);
+  res.json({
+    receipt_no: "HB-" + String(pay?.id || lot.id).padStart(6, "0"),
+    event_title: lot.event_title,
+    item: lot.title,
+    description: lot.description,
+    hammer_price: lot.final_price,
+    buyer: { name: lot.buyer_name, email: lot.buyer_email, phone: lot.buyer_phone },
+    seller: lot.seller_name,
+    reference: pay?.reference || "—",
+    paid_at: pay?.created_at || null,
+  });
 });
 
 /* ---------- Live state (REST snapshot) ---------- */

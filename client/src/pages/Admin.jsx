@@ -29,11 +29,11 @@ export default function Admin() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-10">
-      <h1 className="font-display text-4xl text-cream mb-6">Auction house control</h1>
+      <h1 className="font-display text-4xl text-ink mb-6">Auction house control</h1>
       <div className="flex gap-2 mb-6">
         {[["users", `Verify users (${pendingU.length})`], ["lots", `Approve lots (${pendingL.length})`], ["events", "Schedule event"]].map(([k, t]) => (
           <button key={k} onClick={() => setTab(k)}
-            className={`rounded-xl px-4 py-2 border ${tab === k ? "border-gold text-gold" : "border-line text-sand"}`}>{t}</button>
+            className={`rounded-xl px-4 py-2 border ${tab === k ? "border-gold text-goldBright" : "border-line text-sand"}`}>{t}</button>
         ))}
       </div>
 
@@ -42,11 +42,11 @@ export default function Admin() {
           {users.map((u) => (
             <div key={u.id} className="card p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-cream font-semibold">{u.name} <span className="text-sand/50 font-normal">· {u.role}</span></p>
-                <p className="text-sand/60 text-sm font-mono">{u.email} · {u.phone || "no phone"}</p>
+                <p className="text-ink font-semibold">{u.name} <span className="text-sand/50 font-normal">· {u.role}</span></p>
+                <p className="text-sand/80 text-sm font-mono">{u.email} · {u.phone || "no phone"}</p>
               </div>
               <div className="flex items-center gap-2">
-                <span className={`tag ${u.status === "verified" ? "border-live text-live" : u.status === "rejected" ? "border-sold text-sold" : "border-gold text-gold"}`}>{u.status}</span>
+                <span className={`tag ${u.status === "verified" ? "border-live text-live" : u.status === "rejected" ? "border-sold text-sold" : "border-gold text-goldBright"}`}>{u.status}</span>
                 {u.status === "pending" && <>
                   <button className="btn-gold !py-1.5" onClick={() => setStatus(u.id, "verified")}>Verify</button>
                   <button className="btn-ghost !py-1.5" onClick={() => setStatus(u.id, "rejected")}>Reject</button>
@@ -54,7 +54,7 @@ export default function Admin() {
               </div>
             </div>
           ))}
-          {!users.length && <p className="text-sand/60">No registrations yet.</p>}
+          {!users.length && <p className="text-sand/80">No registrations yet.</p>}
         </div>
       )}
 
@@ -65,8 +65,8 @@ export default function Admin() {
               <div className="flex items-center gap-3">
                 {l.image_url && <img src={l.image_url} alt="" className="w-14 h-14 object-cover rounded-lg" />}
                 <div>
-                  <p className="text-cream font-semibold">{l.title}</p>
-                  <p className="text-sand/60 text-sm">{l.event_title} · {l.seller_name} · starts GH₵ {l.start_price}</p>
+                  <p className="text-ink font-semibold">{l.title}</p>
+                  <p className="text-sand/80 text-sm">{l.event_title} · {l.seller_name} · starts GH₵ {l.start_price}</p>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -91,7 +91,7 @@ export default function Admin() {
           <input type="datetime-local" className="input mb-5" value={ev.starts_at} onChange={(e) => setEv({ ...ev, starts_at: e.target.value })} />
           <button className="btn-gold" onClick={createEvent}>Schedule event</button>
           {msg && <p className="text-gold text-sm mt-3">{msg}</p>}
-          <p className="text-sand/60 text-sm mt-4">To go live at start time: open the event's lane page and press "Open the lane".</p>
+          <p className="text-sand/80 text-sm mt-4">To go live at start time: open the event's lane page and press "Open the lane".</p>
         </div>
       )}
     </div>

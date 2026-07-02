@@ -9,6 +9,8 @@ import Admin from "./pages/Admin";
 import Seller from "./pages/Seller";
 import Bidder from "./pages/Bidder";
 import PayCallback from "./pages/PayCallback";
+import Kyc from "./pages/Kyc";
+import Receipt from "./pages/Receipt";
 
 function Guard({ role, children }) {
   const { user, loading } = useAuth();
@@ -29,6 +31,8 @@ export default function App() {
           <Route path="/events" element={<Events />} />
           <Route path="/live/:eventId" element={<Live />} />
           <Route path="/pay/callback" element={<PayCallback />} />
+          <Route path="/kyc" element={<Guard><Kyc /></Guard>} />
+          <Route path="/receipt/:lotId" element={<Guard><Receipt /></Guard>} />
           <Route path="/admin" element={<Guard role="admin"><Admin /></Guard>} />
           <Route path="/seller" element={<Guard role="seller"><Seller /></Guard>} />
           <Route path="/bidder" element={<Guard role="bidder"><Bidder /></Guard>} />

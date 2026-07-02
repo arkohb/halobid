@@ -34,12 +34,12 @@ export default function RingTimer({ endsAt, windowMs = 15000, size = 260, childr
             <stop offset="100%" stopColor="#8F6E14" />
           </linearGradient>
           <linearGradient id="haloRed" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#E86A50" />
+            <stop offset="0%" stopColor="#D95B41" />
             <stop offset="100%" stopColor="#A33122" />
           </linearGradient>
         </defs>
         {/* track */}
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#3A3222" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#EADDBC" strokeWidth={stroke} />
         {/* tick marks like an auction clock */}
         {Array.from({ length: 60 }).map((_, i) => {
           const a = (i / 60) * Math.PI * 2 - Math.PI / 2;
@@ -48,7 +48,7 @@ export default function RingTimer({ endsAt, windowMs = 15000, size = 260, childr
             <line key={i}
               x1={size / 2 + r1 * Math.cos(a)} y1={size / 2 + r1 * Math.sin(a)}
               x2={size / 2 + r2 * Math.cos(a)} y2={size / 2 + r2 * Math.sin(a)}
-              stroke={i % 5 === 0 ? "#CFC3A6" : "#3A3222"} strokeWidth="1.5" opacity="0.6" />
+              stroke={i % 5 === 0 ? "#8F6E14" : "#D9CCA4"} strokeWidth="1.5" opacity="0.8" />
           );
         })}
         {/* draining arc */}
@@ -66,7 +66,7 @@ export default function RingTimer({ endsAt, windowMs = 15000, size = 260, childr
         <div className={`font-mono font-bold tabular-nums leading-none mt-1 ${critical ? "text-sold" : "text-goldBright"}`}
           style={{ fontSize: size * 0.17 }}>
           {secs.toFixed(1)}
-          <span className="text-sand/60" style={{ fontSize: size * 0.06 }}> s</span>
+          <span className="text-sand/70" style={{ fontSize: size * 0.06 }}> s</span>
         </div>
       </div>
     </div>

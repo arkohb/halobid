@@ -4,22 +4,24 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: "#16130D",
-        panel: "#221C12",
-        line: "#3A3222",
-        cream: "#F6EFDF",
-        sand: "#CFC3A6",
-        gold: "#C9A227",
-        goldBright: "#E9C763",
-        sold: "#C24632",
-        live: "#3AA675",
+        ink: "#241C0E",        // deep cocoa text
+        cream: "#F7F1E3",      // page background
+        panel: "#FFFDF6",      // card surface
+        line: "#E4D6B4",       // hairline borders
+        sand: "#6B5E42",       // muted text
+        gold: "#C9A227",       // brand gold (buttons, accents)
+        goldBright: "#8F6E14", // deep gold for text on light bg
+        kenteRed: "#B3402E",
+        kenteGreen: "#2E7D5B",
+        sold: "#B3402E",
+        live: "#2E7D5B",
       },
       fontFamily: {
         display: ["Fraunces", "serif"],
         body: ["Archivo", "sans-serif"],
         mono: ["'IBM Plex Mono'", "monospace"],
       },
-      boxShadow: { glow: "0 0 40px rgba(233,199,99,.25)" },
+      boxShadow: { glow: "0 10px 40px rgba(201,162,39,.22)" },
     },
   },
   plugins: [],

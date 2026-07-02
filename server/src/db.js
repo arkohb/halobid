@@ -59,6 +59,16 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 `);
 
+// Lightweight migrations for existing databases
+function addColumn(table, definition) {
+  try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`); } catch { /* exists */ }
+}
+addColumn("users", "id_type TEXT");
+addColumn("users", "id_number TEXT");
+addColumn("users", "id_image TEXT");
+addColumn("users", "kyc_submitted INTEGER NOT NULL DEFAULT 0");
+addColumn("lots", "images TEXT");
+
 // Seed super admin from env on first boot
 export function seedAdmin() {
   const email = process.env.ADMIN_EMAIL || "admin@halobid.app";

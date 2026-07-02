@@ -23,12 +23,12 @@ export default function PayCallback() {
         {state === "checking" && <p className="font-display text-2xl text-goldBright">Confirming your payment…</p>}
         {state === "success" && <>
           <p className="font-display text-3xl text-live mb-2">Payment confirmed</p>
-          <p className="text-sand/80 mb-6">You're all set. Head back to your dashboard.</p>
+          <p className="text-sand mb-6">You're all set. Head back to your dashboard.</p>
           <button className="btn-gold" onClick={() => nav("/bidder")}>Go to dashboard</button>
         </>}
         {state === "failed" && <>
           <p className="font-display text-3xl text-sold mb-2">Payment not confirmed</p>
-          <p className="text-sand/80 mb-6">The charge didn't go through. You can retry from your dashboard.</p>
+          <p className="text-sand mb-6">The charge didn't go through. You can retry from your dashboard.</p>
           <button className="btn-ghost" onClick={() => nav("/bidder")}>Back to dashboard</button>
         </>}
       </div>
