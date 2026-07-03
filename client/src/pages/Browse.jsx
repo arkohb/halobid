@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import api from "../api";
 import { useAuth } from "../context/AuthContext";
 
 export default function Browse() {
   const { user } = useAuth();
+  const [params] = useSearchParams();
   const [cfg, setCfg] = useState({ categories: [] });
-  const [f, setF] = useState({ q: "", category: "", min: "", max: "" });
+  const [f, setF] = useState({ q: params.get("q") || "", category: params.get("category") || "", min: "", max: "" });
   const [lots, setLots] = useState([]);
   const [prebids, setPrebids] = useState({});
   const [preInput, setPreInput] = useState({});

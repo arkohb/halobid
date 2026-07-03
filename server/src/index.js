@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import { Server } from "socket.io";
 import db, { seedAdmin } from "./db.js";
-import { startEvent, placeBid, setMaxBid, getState } from "./live.js";
+import { startEvent, placeBid, setMaxBid, getState, restoreLiveEvents } from "./live.js";
 import { notify, notifyAdmins } from "./notify.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
@@ -21,12 +21,28 @@ const withFee = (n) => Math.round(n * (1 + BUYER_FEE_PCT / 100) * 100) / 100;
 seedAdmin();
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(cors({ origin: [CLIENT_URL, "http://localhost:5173"], credentials: true }));
 app.use(express.json({ limit: "35mb" }));
 
+// Simple per-IP rate limiting
+function rateLimit(maxPerMinute) {
+  const hits = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    let e = hits.get(req.ip);
+    if (!e || now > e.reset) { e = { count: 0, reset: now + 60000 }; hits.set(req.ip, e); }
+    if (hits.size > 5000) for (const [k, v] of hits) if (now > v.reset) hits.delete(k);
+    if (++e.count > maxPerMinute) return res.status(429).json({ error: "Too many requests — give it a moment." });
+    next();
+  };
+}
+app.use("/api/auth", rateLimit(15));
+app.use("/api", rateLimit(300));
+
 const sign = (u) => jwt.sign({ id: u.id }, JWT_SECRET, { expiresIn: "7d" });
 const getUser = (id) =>
-  db.prepare("SELECT id,name,email,phone,role,status,deposit_paid,kyc_submitted,kyc_status,id_type,id_number FROM users WHERE id=?").get(id);
+  db.prepare("SELECT id,name,email,phone,role,status,deposit_paid,kyc_submitted,kyc_status,id_type,id_number,payout_momo,payout_network,strikes FROM users WHERE id=?").get(id);
 
 function auth(req, res, next) {
   const token = (req.headers.authorization || "").replace("Bearer ", "");
@@ -72,11 +88,43 @@ app.post("/api/auth/kyc", auth, (req, res) => {
   const types = ["Ghana Card", "Passport", "Driver's License", "Voter ID"];
   if (!types.includes(id_type)) return res.status(400).json({ error: "Choose a valid ID type." });
   if (!id_number || id_number.length < 5) return res.status(400).json({ error: "Enter your full ID number." });
+  const dup = db.prepare(
+    "SELECT id FROM users WHERE id_number=? AND id!=? AND kyc_status IN ('submitted','approved')"
+  ).get(id_number.trim(), req.user.id);
+  if (dup) return res.status(400).json({ error: "This ID number is already registered to another HaloBid account." });
   if (!id_image || !id_image.startsWith("data:image")) return res.status(400).json({ error: "Attach a clear photo of your ID." });
   if (id_image.length > 3_000_000) return res.status(400).json({ error: "ID photo is too large — retake or crop it." });
   db.prepare("UPDATE users SET id_type=?, id_number=?, id_image=?, kyc_submitted=1, kyc_status='submitted' WHERE id=?")
     .run(id_type, id_number, id_image, req.user.id);
   res.json({ ok: true });
+});
+
+/* ---------- Account management ---------- */
+app.post("/api/auth/change-password", auth, (req, res) => {
+  const { current_password, new_password } = req.body;
+  if (!new_password || new_password.length < 6) return res.status(400).json({ error: "New password must be at least 6 characters." });
+  const row = db.prepare("SELECT password_hash FROM users WHERE id=?").get(req.user.id);
+  if (!bcrypt.compareSync(current_password || "", row.password_hash))
+    return res.status(400).json({ error: "Your current password is wrong." });
+  db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(bcrypt.hashSync(new_password, 10), req.user.id);
+  res.json({ ok: true });
+});
+
+app.put("/api/auth/payout", auth, requireRole("seller"), (req, res) => {
+  const { payout_momo, payout_network } = req.body;
+  if (!payout_momo) return res.status(400).json({ error: "Enter your Mobile Money number." });
+  db.prepare("UPDATE users SET payout_momo=?, payout_network=? WHERE id=?")
+    .run(payout_momo, payout_network || "MTN", req.user.id);
+  res.json({ ok: true });
+});
+
+app.post("/api/admin/users/:id/reset-password", auth, requireRole("admin"), (req, res) => {
+  const target = db.prepare("SELECT id, name FROM users WHERE id=? AND role!='admin'").get(req.params.id);
+  if (!target) return res.status(404).json({ error: "User not found." });
+  const temp = "Halo" + Math.random().toString(36).slice(2, 8) + "!";
+  db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(bcrypt.hashSync(temp, 10), target.id);
+  notify(target.id, "Password reset", "An admin reset your password. Sign in with the temporary password they share with you, then change it in Account.");
+  res.json({ ok: true, temp_password: temp });
 });
 
 /* ---------- Public config ---------- */
@@ -90,12 +138,12 @@ app.get("/api/events", (req, res) => {
   res.json(events.map((e) => ({ ...e, lot_count: count.get(e.id).c })));
 });
 app.get("/api/events/:id/lots", (req, res) => {
-  const rows = db.prepare(
-    `SELECT l.id, l.title, l.description, l.start_price, l.status, l.final_price, l.images, l.image_url,
+  res.json(db.prepare(
+    `SELECT l.id, l.title, l.description, l.start_price, l.status, l.final_price,
+            COALESCE(NULLIF(l.thumb,''), l.image_url) thumb,
             u.name seller_name FROM lots l JOIN users u ON u.id=l.seller_id
      WHERE l.event_id=? AND l.status IN ('approved','sold','passed') ORDER BY l.lot_order, l.id`
-  ).all(req.params.id);
-  res.json(rows.map(({ images, ...r }) => ({ ...r, thumb: images ? JSON.parse(images)[0] : r.image_url || null })));
+  ).all(req.params.id));
 });
 
 app.get("/api/lots/:id/images", (req, res) => {
@@ -153,14 +201,15 @@ app.post("/api/seller/lots", auth, requireRole("seller"), (req, res) => {
   if (req.user.kyc_status !== "approved")
     return res.status(403).json({ error: req.user.kyc_submitted ? "Your KYC is still under review." : "Complete KYC verification before listing items." });
   if (req.user.status !== "verified") return res.status(403).json({ error: "Your account is awaiting verification." });
-  const { event_id, title, description, images, start_price, reserve_price, category, condition, defects, buy_now_price } = req.body;
+  const { event_id, title, description, images, thumb, start_price, reserve_price, category, condition, defects, buy_now_price } = req.body;
   if (!event_id || !title || !start_price) return res.status(400).json({ error: "Event, title and starting price are required." });
   let imgs = Array.isArray(images) ? images.slice(0, 10) : [];
   imgs = imgs.filter((i) => typeof i === "string" && i.startsWith("data:image") && i.length < 2_000_000);
   const info = db.prepare(
-    `INSERT INTO lots (event_id,seller_id,title,description,image_url,images,start_price,reserve_price,category,condition,defects,buy_now_price)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO lots (event_id,seller_id,title,description,image_url,images,thumb,start_price,reserve_price,category,condition,defects,buy_now_price)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(event_id, req.user.id, title, description || "", imgs[0] || "", JSON.stringify(imgs),
+        typeof thumb === "string" && thumb.startsWith("data:image") && thumb.length < 120000 ? thumb : imgs[0] || "",
         Number(start_price), Number(reserve_price || 0),
         CATEGORIES.includes(category) ? category : "Other", condition || "", defects || "",
         buy_now_price ? Number(buy_now_price) : null);
@@ -207,7 +256,7 @@ app.post("/api/escrow/:lotId/dispute", auth, (req, res) => {
 app.get("/api/lots/search", (req, res) => {
   const { q = "", category = "", min = "", max = "" } = req.query;
   let sql = `SELECT l.id, l.title, l.description, l.start_price, l.buy_now_price, l.category, l.condition,
-                    l.images, l.image_url, l.event_id, l.seller_id,
+                    COALESCE(NULLIF(l.thumb,''), l.image_url) thumb, l.event_id, l.seller_id,
                     u.name seller_name, e.title event_title, e.starts_at, e.status event_status
              FROM lots l JOIN users u ON u.id=l.seller_id JOIN events e ON e.id=l.event_id
              WHERE l.status='approved' AND e.status!='ended'`;
@@ -217,11 +266,11 @@ app.get("/api/lots/search", (req, res) => {
   if (min) { sql += " AND l.start_price>=?"; args.push(Number(min)); }
   if (max) { sql += " AND l.start_price<=?"; args.push(Number(max)); }
   sql += " ORDER BY e.starts_at, l.id LIMIT 60";
-  const rows = db.prepare(sql).all(...args);
-  res.json(rows.map(({ images, ...r }) => ({ ...r, thumb: images ? JSON.parse(images)[0] : r.image_url || null })));
+  res.json(db.prepare(sql).all(...args));
 });
 
 function tradeGate(user, { needDeposit = false } = {}) {
+  if (user?.status === "suspended") return "Your account is suspended after unpaid wins. Contact support.";
   if (!user || user.role !== "bidder" || user.status !== "verified") return "Only verified bidders can do this.";
   if (user.kyc_status !== "approved") return "Your KYC must be approved first.";
   if (needDeposit && !user.deposit_paid) return "Pay your bidder deposit first.";
@@ -257,7 +306,7 @@ app.post("/api/lots/:id/buy-now", auth, (req, res) => {
      WHERE l.id=? AND l.status='approved' AND l.buy_now_price IS NOT NULL`
   ).get(req.params.id);
   if (!lot || lot.estatus === "live") return res.status(400).json({ error: "Buy It Now isn't available on this lot." });
-  db.prepare("UPDATE lots SET status='sold', final_price=?, winner_id=? WHERE id=?")
+  db.prepare("UPDATE lots SET status='sold', final_price=?, winner_id=?, pay_deadline=datetime('now','+2 days') WHERE id=?")
     .run(lot.buy_now_price, req.user.id, lot.id);
   db.prepare("INSERT INTO payments (user_id, lot_id, type, amount, status) VALUES (?,?, 'invoice', ?, 'pending')")
     .run(req.user.id, lot.id, withFee(lot.buy_now_price));
@@ -276,9 +325,10 @@ app.get("/api/store/:sellerId", (req, res) => {
      JOIN users u ON u.id=r.buyer_id JOIN lots l ON l.id=r.lot_id WHERE r.seller_id=? ORDER BY r.id DESC LIMIT 20`
   ).all(seller.id);
   const lots = db.prepare(
-    `SELECT id, title, start_price, buy_now_price, final_price, status, images, image_url, condition, category
+    `SELECT id, title, start_price, buy_now_price, final_price, status, condition, category,
+            COALESCE(NULLIF(thumb,''), image_url) thumb
      FROM lots WHERE seller_id=? AND status IN ('approved','sold') ORDER BY id DESC LIMIT 30`
-  ).all(seller.id).map(({ images, ...l }) => ({ ...l, thumb: images ? JSON.parse(images)[0] : l.image_url || null }));
+  ).all(seller.id);
   res.json({ seller, rating: { count: agg.c, avg: agg.avg ? Math.round(agg.avg * 10) / 10 : null }, reviews, lots });
 });
 
@@ -399,6 +449,29 @@ app.post("/api/haloride/webhook", (req, res) => {
   res.json({ ok: !!d });
 });
 
+/* ---------- Non-payment penalties ---------- */
+function penalizeNonPayers() {
+  const overdue = db.prepare(
+    `SELECT l.id, l.title, l.winner_id, l.seller_id FROM lots l
+     WHERE l.status='sold' AND l.paid=0 AND l.penalized=0 AND l.winner_id IS NOT NULL
+       AND l.pay_deadline IS NOT NULL AND l.pay_deadline <= datetime('now')`
+  ).all();
+  for (const l of overdue) {
+    db.prepare("UPDATE lots SET penalized=1 WHERE id=?").run(l.id);
+    const u = db.prepare("SELECT * FROM users WHERE id=?").get(l.winner_id);
+    if (!u) continue;
+    const strikes = (u.strikes || 0) + 1;
+    const suspend = strikes >= 2;
+    db.prepare("UPDATE users SET strikes=?, deposit_paid=0" + (suspend ? ", status='suspended'" : "") + " WHERE id=?")
+      .run(strikes, u.id);
+    notify(u.id, "Deposit forfeited ⚠️",
+      `You didn't pay for ${l.title} within 48 hours. Your bidder deposit has been forfeited${suspend ? " and your account is suspended" : " — a second default suspends your account"}.`, { sms: true });
+    notify(l.seller_id, "Buyer defaulted on payment",
+      `The winner of ${l.title} didn't pay in time. You're free to relist it in an upcoming lane.`);
+  }
+}
+setInterval(penalizeNonPayers, 10 * 60 * 1000);
+
 /* ---------- Notifications ---------- */
 app.get("/api/notifications", auth, (req, res) => {
   const items = db.prepare("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 20").all(req.user.id);
@@ -442,9 +515,10 @@ app.get("/api/bidder/wins", auth, (req, res) => {
 /* ---------- Admin payouts ---------- */
 app.get("/api/admin/payouts", auth, requireRole("admin"), (req, res) => {
   releaseDueEscrow();
+  penalizeNonPayers();
   res.json(db.prepare(
     `SELECT l.id, l.title, l.final_price, l.escrow_status, l.inspection_ends, l.paid_out,
-            s.name seller_name, s.phone seller_phone, w.name buyer_name
+            s.name seller_name, s.phone seller_phone, s.payout_momo, s.payout_network, w.name buyer_name
      FROM lots l JOIN users s ON s.id=l.seller_id LEFT JOIN users w ON w.id=l.winner_id
      WHERE l.status='sold' AND l.paid=1 ORDER BY l.id DESC`
   ).all());
@@ -494,6 +568,24 @@ app.post("/api/payments/init", auth, async (req, res) => {
   db.prepare("INSERT INTO payments (user_id, lot_id, type, amount, reference) VALUES (?,?,?,?,?)")
     .run(req.user.id, lot_id || null, type, amount, data.data.reference);
   res.json({ url: data.data.authorization_url, reference: data.data.reference });
+});
+
+app.post("/api/deposit/refund", auth, async (req, res) => {
+  if (req.user.role !== "bidder" || !req.user.deposit_paid)
+    return res.status(400).json({ error: "No active deposit to refund." });
+  const unpaid = db.prepare("SELECT COUNT(*) c FROM lots WHERE winner_id=? AND status='sold' AND paid=0").get(req.user.id).c;
+  if (unpaid) return res.status(400).json({ error: "Settle your unpaid wins before requesting a refund." });
+  const dep = db.prepare(
+    "SELECT * FROM payments WHERE user_id=? AND type='deposit' AND status='success' ORDER BY id DESC"
+  ).get(req.user.id);
+  if (!dep) return res.status(400).json({ error: "No deposit payment found." });
+  const data = await paystack("/refund", { method: "POST", body: JSON.stringify({ transaction: dep.reference }) });
+  if (!data.status) return res.status(502).json({ error: data.message || "Paystack couldn't process the refund — try again shortly." });
+  db.prepare("UPDATE payments SET status='refunded' WHERE id=?").run(dep.id);
+  db.prepare("UPDATE users SET deposit_paid=0 WHERE id=?").run(req.user.id);
+  notify(req.user.id, "Deposit refund on the way 💸",
+    "Your bidder deposit refund has been initiated with Paystack. Pay a new deposit any time you want back in the lane.", { sms: true });
+  res.json({ ok: true });
 });
 
 app.get("/api/payments/verify/:reference", auth, async (req, res) => {
@@ -601,6 +693,8 @@ io.on("connection", (socket) => {
     cb?.(placeBid(io, eventId, socket.user));
   });
 });
+
+restoreLiveEvents(io);
 
 const PORT = process.env.PORT || 8080;
 server.listen(PORT, () => console.log(`HaloBid server on :${PORT}`));

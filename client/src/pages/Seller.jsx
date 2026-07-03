@@ -33,7 +33,18 @@ export default function Seller() {
   const submit = async () => {
     setMsg(""); setBusy(true);
     try {
-      await api.post("/seller/lots", { ...f, images });
+      // Tiny thumbnail keeps list pages fast — full photos load per lot
+      let thumb = "";
+      if (images[0]) {
+        const img = new Image();
+        await new Promise((res) => { img.onload = res; img.src = images[0]; });
+        const c = document.createElement("canvas");
+        const sc = 240 / Math.max(img.width, img.height);
+        c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        thumb = c.toDataURL("image/jpeg", 0.6);
+      }
+      await api.post("/seller/lots", { ...f, images, thumb });
       setMsg("Item submitted — it will appear in the lane once approved.");
       setF(EMPTY);
       setImages([]);

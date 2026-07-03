@@ -16,6 +16,52 @@ export function nextIncrement(cur) {
 
 const engines = new Map(); // eventId -> state
 
+/* ---- Crash recovery: persist engine state on every change ---- */
+function saveState(s) {
+  const data = JSON.stringify({
+    lotIds: s.lots.map((l) => l.id), idx: s.idx, phase: s.phase,
+    currentBid: s.currentBid, leaderId: s.leaderId, leaderName: s.leaderName,
+    bidCount: s.bidCount, endsAt: s.endsAt, windowMs: s.windowMs,
+    lastResult: s.lastResult, recentBids: s.recentBids,
+    proxies: [...s.proxies], outbid: [...s.outbidNotified],
+  });
+  db.prepare("INSERT INTO live_state (event_id, data, updated_at) VALUES (?,?,datetime('now')) ON CONFLICT(event_id) DO UPDATE SET data=excluded.data, updated_at=datetime('now')")
+    .run(s.eventId, data);
+}
+function dropState(eventId) {
+  db.prepare("DELETE FROM live_state WHERE event_id=?").run(eventId);
+}
+
+// Called once on boot: resume any lane that was live when the server went down
+export function restoreLiveEvents(io) {
+  for (const { id } of db.prepare("SELECT id FROM events WHERE status='live'").all()) {
+    const row = db.prepare("SELECT data FROM live_state WHERE event_id=?").get(id);
+    if (!row) { db.prepare("UPDATE events SET status='ended' WHERE id=?").run(id); continue; }
+    try {
+      const d = JSON.parse(row.data);
+      const byId = db.prepare("SELECT * FROM lots WHERE id=?");
+      const lots = d.lotIds.map((lid) => byId.get(lid)).filter(Boolean);
+      const s = {
+        eventId: id, lots, idx: d.idx, phase: d.phase,
+        currentBid: d.currentBid, leaderId: d.leaderId, leaderName: d.leaderName,
+        bidCount: d.bidCount, endsAt: d.endsAt, windowMs: d.windowMs,
+        lastResult: d.lastResult, recentBids: d.recentBids || [], timer: null,
+        proxies: new Map(d.proxies || []), outbidNotified: new Set(d.outbid || []),
+      };
+      engines.set(id, s);
+      const remaining = Math.max(800, (s.endsAt || 0) - Date.now());
+      if (s.phase === "running") s.timer = setTimeout(() => closeLot(io, s), remaining);
+      else if (s.phase === "pause") s.timer = setTimeout(() => advance(io, s), remaining);
+      console.log(`Recovered live lane ${id} at lot ${s.idx + 1}/${s.lots.length} (${s.phase})`);
+    } catch (e) {
+      console.error(`Could not recover lane ${id}:`, e.message);
+      db.prepare("UPDATE events SET status='ended' WHERE id=?").run(id);
+    }
+  }
+}
+
+export function _testReset() { for (const s of engines.values()) clearTimeout(s.timer); engines.clear(); }
+
 function publicState(s) {
   if (!s) return null;
   const lot = s.lots[s.idx] || null;
@@ -74,6 +120,7 @@ function advance(io, s) {
   if (s.idx >= s.lots.length) {
     s.phase = "ended";
     db.prepare("UPDATE events SET status='ended' WHERE id=?").run(s.eventId);
+    dropState(s.eventId);
     broadcast(io, s);
     engines.delete(s.eventId);
     return;
@@ -93,6 +140,7 @@ function advance(io, s) {
   s.endsAt = Date.now() + FIRST_LOT_MS;
   s.timer = setTimeout(() => closeLot(io, s), FIRST_LOT_MS);
   resolveProxies(s, lot);
+  saveState(s);
   broadcast(io, s);
 }
 
@@ -101,7 +149,7 @@ function closeLot(io, s) {
   let outcome;
   if (s.leaderId && s.currentBid >= (lot.reserve_price || 0)) {
     outcome = "sold";
-    db.prepare("UPDATE lots SET status='sold', final_price=?, winner_id=? WHERE id=?")
+    db.prepare("UPDATE lots SET status='sold', final_price=?, winner_id=?, pay_deadline=datetime('now','+2 days') WHERE id=?")
       .run(s.currentBid, s.leaderId, lot.id);
     // Winner invoice, payable via Paystack from bidder dashboard
     db.prepare("INSERT INTO payments (user_id, lot_id, type, amount, status) VALUES (?,?,?,?, 'pending')")
@@ -116,12 +164,15 @@ function closeLot(io, s) {
       `${lot.title} is yours at GH₵ ${s.currentBid.toLocaleString()}. Pay from your dashboard to start the escrow.`, { sms: true });
   s.phase = "pause";
   s.endsAt = Date.now() + PAUSE_MS;
+  s.windowMs = PAUSE_MS;
+  saveState(s);
   broadcast(io, s);
   s.timer = setTimeout(() => advance(io, s), PAUSE_MS);
 }
 
 function bidderGate(s, user) {
   if (!s || s.phase !== "running") return "No lot is open for bidding.";
+  if (user?.status === "suspended") return "Your account is suspended after unpaid wins. Contact support.";
   if (!user || user.role !== "bidder" || user.status !== "verified") return "Only verified bidders can bid.";
   if (user.kyc_status !== "approved")
     return user.kyc_submitted ? "Your KYC is still under review." : "Complete KYC verification before bidding.";
@@ -165,6 +216,7 @@ function resetClock(io, s) {
   s.windowMs = BID_WINDOW_MS;
   s.endsAt = Date.now() + BID_WINDOW_MS;
   s.timer = setTimeout(() => closeLot(io, s), BID_WINDOW_MS);
+  saveState(s);
   broadcast(io, s);
 }
 
@@ -193,6 +245,6 @@ export function setMaxBid(io, eventId, user, max) {
   s.proxies.set(user.id, { max, name: user.name });
   const applied = resolveProxies(s, lot);
   if (applied) resetClock(io, s);
-  else broadcast(io, s);
+  else { saveState(s); broadcast(io, s); }
   return { ok: true, max };
 }

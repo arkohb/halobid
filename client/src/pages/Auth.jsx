@@ -8,6 +8,7 @@ export default function Auth() {
   const [mode, setMode] = useState(params.get("mode") === "register" ? "register" : "login");
   const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", role: "bidder" });
   const [err, setErr] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const { signIn } = useAuth();
   const nav = useNavigate();
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -53,8 +54,14 @@ export default function Auth() {
         <label className="label">Password</label>
         <input type="password" className="input mb-5" value={form.password} onChange={set("password")}
           onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="••••••••" />
+        {mode === "register" && (
+          <label className="flex items-start gap-2 text-sm text-sand mb-4 cursor-pointer">
+            <input type="checkbox" className="mt-0.5 accent-[#C9A227]" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+            <span>I agree to the <a href="/terms" target="_blank" className="text-goldBright underline">Terms & Auction Rules</a>, including the 48-hour payment deadline and deposit forfeiture for unpaid wins.</span>
+          </label>
+        )}
         {err && <p className="text-sold text-sm mb-3">{err}</p>}
-        <button className="btn-gold w-full" onClick={submit}>{mode === "login" ? "Sign in" : "Create account"}</button>
+        <button className="btn-gold w-full" onClick={submit} disabled={mode === "register" && !agreed}>{mode === "login" ? "Sign in" : "Create account"}</button>
         <button className="text-sand text-sm mt-4 hover:text-goldBright w-full"
           onClick={() => setMode(mode === "login" ? "register" : "login")}>
           {mode === "login" ? "New here? Create an account" : "Already registered? Sign in"}

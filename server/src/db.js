@@ -79,6 +79,12 @@ addColumn("lots", "category TEXT DEFAULT 'Other'");
 addColumn("lots", "condition TEXT");
 addColumn("lots", "defects TEXT");
 addColumn("lots", "buy_now_price REAL");
+addColumn("lots", "thumb TEXT");
+addColumn("lots", "pay_deadline TEXT");
+addColumn("lots", "penalized INTEGER NOT NULL DEFAULT 0");
+addColumn("users", "payout_momo TEXT");
+addColumn("users", "payout_network TEXT");
+addColumn("users", "strikes INTEGER NOT NULL DEFAULT 0");
 db.exec(`CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
@@ -86,6 +92,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS notifications (
   body TEXT,
   read INTEGER NOT NULL DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS live_state (
+  event_id INTEGER PRIMARY KEY,
+  data TEXT NOT NULL,
+  updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS prebids (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

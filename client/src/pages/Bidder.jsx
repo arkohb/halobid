@@ -74,6 +74,17 @@ export default function Bidder() {
     <div className="max-w-5xl mx-auto px-4 py-10">
       <h1 className="font-display text-4xl text-ink mb-6">Bidder dashboard</h1>
 
+      {user.deposit_paid && (
+        <p className="text-xs text-sand mb-4">
+          Paddle active ·{" "}
+          <button className="underline hover:text-goldBright"
+            onClick={async () => {
+              if (!window.confirm("Refund your bidder deposit? You won't be able to bid until you pay a new one.")) return;
+              try { await api.post("/deposit/refund"); await refresh(); alert("Refund initiated with Paystack."); }
+              catch (e) { alert(e.response?.data?.error || "Refund failed."); }
+            }}>request deposit refund</button>
+        </p>
+      )}
       {!user.deposit_paid && (
         <div className="card p-5 mb-6 flex flex-wrap items-center justify-between gap-4 border-gold shadow-glow">
           <div>
@@ -143,6 +154,8 @@ export default function Bidder() {
             <div>
               <p className="text-ink font-semibold">{l.title}</p>
               <p className="font-mono text-sm text-goldBright">Hammer price GH₵ {l.final_price?.toLocaleString()}</p>
+              {!l.paid && l.pay_deadline &&
+                <p className="text-xs text-sold mt-0.5">⚠️ Pay by {new Date(l.pay_deadline + "Z").toLocaleString("en-GH")} or your deposit is forfeited.</p>}
               {!l.paid && feePct > 0 &&
                 <p className="text-xs text-sand mt-0.5">Total with {feePct}% buyer fee · GH₵ {(l.final_price * (1 + feePct / 100)).toLocaleString("en-GH", { maximumFractionDigits: 2 })}</p>}
               {l.escrow_status === "held" && l.inspection_ends &&

@@ -20,6 +20,7 @@ export default function Navbar() {
               <>
                 <NotificationsBell />
                 <Link to={dash} className="text-cream/80 hover:text-gold">Dashboard</Link>
+                <Link to="/account" className="text-cream/80 hover:text-gold">Account</Link>
                 <button className="border border-cream/25 text-cream/90 rounded-xl px-4 py-1.5 hover:border-gold hover:text-gold transition-colors"
                   onClick={requestSignOut}>Sign out</button>
               </>

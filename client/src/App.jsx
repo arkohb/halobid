@@ -15,6 +15,8 @@ import Kyc from "./pages/Kyc";
 import Receipt from "./pages/Receipt";
 import Browse from "./pages/Browse";
 import Store from "./pages/Store";
+import Terms from "./pages/Terms";
+import Account from "./pages/Account";
 
 function SplashGate() {
   const { user, farewell, completeSignOut } = useAuth();
@@ -49,6 +51,8 @@ export default function App() {
           <Route path="/events" element={<Events />} />
           <Route path="/browse" element={<Browse />} />
           <Route path="/store/:sellerId" element={<Store />} />
+          <Route path="/terms" element={<Terms />} />
+          <Route path="/account" element={<Guard><Account /></Guard>} />
           <Route path="/live/:eventId" element={<Live />} />
           <Route path="/pay/callback" element={<PayCallback />} />
           <Route path="/kyc" element={<Guard><Kyc /></Guard>} />

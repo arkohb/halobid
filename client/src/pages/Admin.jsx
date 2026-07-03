@@ -98,7 +98,10 @@ export default function Admin() {
             <div key={p.id} className="card p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-ink font-semibold">{p.title} <span className="font-mono text-goldBright">GH₵ {p.final_price?.toLocaleString()}</span></p>
-                <p className="text-sand text-sm">Seller · {p.seller_name} ({p.seller_phone || "no phone"}) · Buyer · {p.buyer_name}</p>
+                <p className="text-sand text-sm">Seller · {p.seller_name} · Buyer · {p.buyer_name}</p>
+                <p className={`text-sm font-mono ${p.payout_momo ? "text-goldBright" : "text-sold"}`}>
+                  {p.payout_momo ? `Pay to · ${p.payout_momo} (${p.payout_network})` : `⚠ No MoMo on file — phone ${p.seller_phone || "unknown"}`}
+                </p>
               </div>
               <div className="flex items-center gap-2">
                 {p.paid_out
