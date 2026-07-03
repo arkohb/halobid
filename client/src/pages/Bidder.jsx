@@ -75,6 +75,16 @@ export default function Bidder() {
       <h1 className="font-display text-4xl text-ink mb-6">Bidder dashboard</h1>
 
       {user.deposit_paid && (
+        <div className="card p-4 mb-4 flex flex-wrap items-center justify-between gap-3 border-gold">
+          <div>
+            <p className="label !mb-0">Your bidding power</p>
+            <p className="font-mono font-bold text-2xl text-goldBright">GH₵ {((user.deposit_total || 0) * (10)).toLocaleString()}</p>
+            <p className="text-xs text-sand">Deposit GH₵ {(user.deposit_total || 0).toLocaleString()} × 10 — bids above this are blocked, Copart-style.</p>
+          </div>
+          <button className="btn-gold" onClick={() => pay("deposit")}>⚡ Top up power</button>
+        </div>
+      )}
+      {user.deposit_paid && (
         <p className="text-xs text-sand mb-4">
           Paddle active ·{" "}
           <button className="underline hover:text-goldBright"

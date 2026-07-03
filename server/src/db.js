@@ -85,6 +85,8 @@ addColumn("lots", "penalized INTEGER NOT NULL DEFAULT 0");
 addColumn("users", "payout_momo TEXT");
 addColumn("users", "payout_network TEXT");
 addColumn("users", "strikes INTEGER NOT NULL DEFAULT 0");
+addColumn("users", "deposit_total REAL NOT NULL DEFAULT 0");
+addColumn("lots", "location TEXT");
 db.exec(`CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,

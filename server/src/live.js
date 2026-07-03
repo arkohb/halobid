@@ -74,7 +74,10 @@ function publicState(s) {
       id: lot.id, title: lot.title, description: lot.description,
       image_url: lot.image_url, start_price: lot.start_price,
     },
-    lotList: s.lots.map((l) => ({ id: l.id, title: l.title })),
+    lotList: s.lots.map((l, i) => ({
+      id: l.id, num: i + 1, title: l.title, status: l.status,
+      start_price: l.start_price, final_price: l.final_price || null,
+    })),
     currentBid: s.currentBid,
     nextBid: s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : (lot ? lot.start_price : 0),
     leaderName: s.leaderName,
@@ -151,12 +154,14 @@ function closeLot(io, s) {
     outcome = "sold";
     db.prepare("UPDATE lots SET status='sold', final_price=?, winner_id=?, pay_deadline=datetime('now','+2 days') WHERE id=?")
       .run(s.currentBid, s.leaderId, lot.id);
+    lot.status = "sold"; lot.final_price = s.currentBid;
     // Winner invoice, payable via Paystack from bidder dashboard
     db.prepare("INSERT INTO payments (user_id, lot_id, type, amount, status) VALUES (?,?,?,?, 'pending')")
       .run(s.leaderId, lot.id, "invoice", s.currentBid);
   } else {
     outcome = "passed";
     db.prepare("UPDATE lots SET status='passed' WHERE id=?").run(lot.id);
+    lot.status = "passed";
   }
   s.lastResult = { title: lot.title, outcome, price: s.currentBid, winnerName: s.leaderName, winnerId: s.leaderId };
   if (outcome === "sold" && s.leaderId)
@@ -169,6 +174,9 @@ function closeLot(io, s) {
   broadcast(io, s);
   s.timer = setTimeout(() => advance(io, s), PAUSE_MS);
 }
+
+const POWER_MULT = Number(process.env.POWER_MULT || 10); // bidding power = deposit × this
+export const biddingPower = (user) => Math.round((user?.deposit_total || 0) * POWER_MULT);
 
 function bidderGate(s, user) {
   if (!s || s.phase !== "running") return "No lot is open for bidding.";
@@ -228,6 +236,9 @@ export function placeBid(io, eventId, user) {
 
   const lot = s.lots[s.idx];
   const amount = s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : lot.start_price;
+  const power = biddingPower(user);
+  if (amount > power)
+    return { error: `This bid needs GH₵ ${amount.toLocaleString()} bidding power — you have GH₵ ${power.toLocaleString()}. Top up your deposit to raise it.` };
   applyBid(s, lot, user.id, user.name, amount, false);
   resolveProxies(s, lot);
   resetClock(io, s);
@@ -242,6 +253,9 @@ export function setMaxBid(io, eventId, user, max) {
   const lot = s.lots[s.idx];
   const minimum = s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : lot.start_price;
   if (!max || max < minimum) return { error: `Your max must be at least GH₵ ${minimum.toLocaleString()}.` };
+  const power = biddingPower(user);
+  if (max > power)
+    return { error: `Your max exceeds your GH₵ ${power.toLocaleString()} bidding power. Top up your deposit to raise it.` };
   s.proxies.set(user.id, { max, name: user.name });
   const applied = resolveProxies(s, lot);
   if (applied) resetClock(io, s);

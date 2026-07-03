@@ -7,7 +7,8 @@ export default function Browse() {
   const { user } = useAuth();
   const [params] = useSearchParams();
   const [cfg, setCfg] = useState({ categories: [] });
-  const [f, setF] = useState({ q: params.get("q") || "", category: params.get("category") || "", min: "", max: "" });
+  const [f, setF] = useState({ q: params.get("q") || "", category: params.get("category") || "", min: "", max: "", region: "" });
+  const [recent, setRecent] = useState([]);
   const [lots, setLots] = useState([]);
   const [prebids, setPrebids] = useState({});
   const [preInput, setPreInput] = useState({});
@@ -19,6 +20,7 @@ export default function Browse() {
 
   useEffect(() => {
     api.get("/config").then((r) => setCfg(r.data));
+    try { setRecent(JSON.parse(localStorage.getItem("halobid_recent") || "[]")); } catch { /* ignore */ }
     search();
     if (user) {
       api.get("/prebids/mine").then((r) => setPrebids(r.data)).catch(() => {});
@@ -65,6 +67,11 @@ export default function Browse() {
           <input type="number" className="input" placeholder="Min GH₵" value={f.min} onChange={(e) => setF({ ...f, min: e.target.value })} />
           <input type="number" className="input" placeholder="Max GH₵" value={f.max} onChange={(e) => setF({ ...f, max: e.target.value })} />
         </div>
+        <select className="input mt-3 sm:w-64" value={f.region}
+          onChange={(e) => { const nf = { ...f, region: e.target.value }; setF(nf); search(nf); }}>
+          <option value="">📍 All regions</option>
+          {(cfg.regions || []).map((r) => <option key={r}>{r}</option>)}
+        </select>
         <div className="flex flex-wrap gap-2 mt-3">
           <button onClick={() => { const nf = { ...f, category: "" }; setF(nf); search(nf); }}
             className={`tag !text-xs !py-1 ${!f.category ? "border-gold text-goldBright" : "border-line text-sand"}`}>All</button>
@@ -90,23 +97,39 @@ export default function Browse() {
         </div>
       )}
 
+      {!!recent.length && (
+        <div className="mb-6">
+          <p className="label">Recently viewed</p>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {recent.map((r) => (
+              <Link key={r.id} to={`/lot/${r.id}`} className="card shrink-0 w-36 overflow-hidden hover:border-gold transition">
+                {r.thumb ? <img src={r.thumb} alt="" className="h-20 w-full object-cover" /> : <div className="h-20 bg-line/50" />}
+                <p className="text-xs text-ink font-semibold truncate px-2 py-1.5">{r.title}</p>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
       {msg && <p className="text-goldBright text-sm mb-4">{msg}</p>}
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {lots.map((l) => (
           <div key={l.id} className="card overflow-hidden flex flex-col">
-            {l.thumb
-              ? <img src={l.thumb} alt={l.title} className="h-40 w-full object-cover" />
-              : <div className="h-40 bg-line/50 flex items-center justify-center text-sand/60">No photo</div>}
+            <Link to={`/lot/${l.id}`}>
+              {l.thumb
+                ? <img src={l.thumb} alt={l.title} className="h-40 w-full object-cover" />
+                : <div className="h-40 bg-line/50 flex items-center justify-center text-sand/60">No photo</div>}
+            </Link>
             <div className="p-4 flex-1 flex flex-col">
               <div className="flex justify-between items-start gap-2">
-                <p className="text-ink font-semibold">{l.title}</p>
+                <Link to={`/lot/${l.id}`} className="text-ink font-semibold hover:text-goldBright">{l.title}</Link>
                 {l.condition && <span className="tag border-line text-sand !text-[10px] shrink-0">{l.condition}</span>}
               </div>
               <p className="text-sand text-xs mt-0.5">
                 {l.category} · <Link className="underline hover:text-goldBright" to={`/store/${l.seller_id}`}>{l.seller_name}</Link>
               </p>
-              <p className="text-sand text-xs mt-1">{l.event_title} · {new Date(l.starts_at).toLocaleString("en-GH", { dateStyle: "medium", timeStyle: "short" })}</p>
+              <p className="text-sand text-xs mt-1">{l.location ? `📍 ${l.location} · ` : ""}{l.event_title} · {new Date(l.starts_at).toLocaleString("en-GH", { dateStyle: "medium", timeStyle: "short" })}</p>
               <p className="font-mono text-goldBright mt-2">Starts GH₵ {l.start_price?.toLocaleString()}</p>
               <div className="mt-auto pt-3 space-y-2">
                 {l.buy_now_price && canTrade && l.event_status !== "live" && (

@@ -8,10 +8,11 @@ export default function Seller() {
   const { user } = useAuth();
   const [lots, setLots] = useState([]);
   const [events, setEvents] = useState([]);
-  const EMPTY = { event_id: "", title: "", description: "", start_price: "", reserve_price: "", category: "Other", condition: "Good", defects: "", buy_now_price: "" };
+  const EMPTY = { event_id: "", title: "", description: "", start_price: "", reserve_price: "", category: "Other", condition: "Good", defects: "", buy_now_price: "", location: "Ashanti" };
   const [f, setF] = useState(EMPTY);
   const CATEGORIES = ["Vehicles", "Phones & Electronics", "Fashion", "Home & Furniture", "Other"];
   const CONDITIONS = ["New", "Like New", "Good", "Fair", "Salvage"];
+  const REGIONS = ["Greater Accra", "Ashanti", "Western", "Central", "Eastern", "Northern", "Volta", "Bono", "Upper East", "Upper West", "Other"];
   const [images, setImages] = useState([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,6 +82,10 @@ export default function Seller() {
             </select>
           </div>
         </div>
+        <label className="label">Item location (region)</label>
+        <select className="input mb-4" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })}>
+          {REGIONS.map((r) => <option key={r}>{r}</option>)}
+        </select>
         <label className="label">Description</label>
         <textarea className="input mb-4" rows="3" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Accessories, history, pickup location…" />
         <label className="label">Known faults / defects (honesty builds your rating)</label>

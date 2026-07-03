@@ -28,7 +28,7 @@ ok("increment ladder", live.nextIncrement(100) === 25 && live.nextIncrement(3000
 // Seed users/event/lot directly
 const bcrypt = (await import("bcryptjs")).default;
 const mkUser = (name, email) => db.prepare(
-  "INSERT INTO users (name,email,password_hash,role,status,deposit_paid,kyc_submitted,kyc_status) VALUES (?,?,?,?, 'verified',1,1,'approved')"
+  "INSERT INTO users (name,email,password_hash,role,status,deposit_paid,deposit_total,kyc_submitted,kyc_status) VALUES (?,?,?,?, 'verified',1,300,1,'approved')"
 ).run(name, email, bcrypt.hashSync("x", 4), "bidder").lastInsertRowid;
 const kofi = mkUser("Kofi", "kofi@t.com");
 const ama = mkUser("Ama", "ama@t.com");
@@ -62,6 +62,11 @@ r = live.setMaxBid(fakeIo, ev, getUser(kofi), 2000);
 st = live.getState(ev);
 ok("higher proxy takes the lead", r.ok && st.leaderId === kofi);
 ok("bid tape records the war", st.bidCount >= 3);
+
+/* Bidding power (Copart model: deposit × 10) */
+r = live.setMaxBid(fakeIo, ev, getUser(ama), 9999);
+ok("max bid above bidding power rejected", !!r.error && r.error.includes("power"));
+ok("power computed from deposit", live.biddingPower(getUser(ama)) === 3000);
 
 /* Crash recovery: wipe engines, restore from persisted state */
 const before = live.getState(ev);

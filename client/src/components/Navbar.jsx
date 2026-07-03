@@ -16,6 +16,7 @@ export default function Navbar() {
           <nav className="flex items-center gap-3 text-sm">
             <Link to="/browse" className="text-cream/80 hover:text-gold">Browse lots</Link>
             <Link to="/events" className="text-cream/80 hover:text-gold">Calendar</Link>
+            <Link to="/results" className="text-cream/80 hover:text-gold hidden sm:inline">Results</Link>
             {user ? (
               <>
                 <NotificationsBell />

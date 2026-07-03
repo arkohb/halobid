@@ -203,6 +203,7 @@ export default function Landing() {
             <p className="text-cream/50 uppercase text-xs tracking-widest mb-2">Marketplace</p>
             <Link to="/browse" className="block text-cream/80 hover:text-gold">Browse lots</Link>
             <Link to="/events" className="block text-cream/80 hover:text-gold">Auction calendar</Link>
+            <Link to="/results" className="block text-cream/80 hover:text-gold">Sold price results</Link>
             <Link to={registerLink} className="block text-cream/80 hover:text-gold">{user ? "Dashboard" : "Register"}</Link>
           </div>
           <div className="space-y-1.5">

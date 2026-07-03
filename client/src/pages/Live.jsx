@@ -270,6 +270,9 @@ export default function Live() {
               </button>
             )
           )}
+          {user?.role === "bidder" && user.deposit_paid && s.phase === "running" && (
+            <p className="text-[11px] text-sand mt-2">⚡ Your bidding power · GH₵ {((user.deposit_total || 0) * 10).toLocaleString()}</p>
+          )}
           {feePct > 0 && s.phase === "running" && (
             <p className="text-[11px] text-sand mt-2">
               Winning adds a {feePct}% buyer fee · next bid totals {cedis(Math.round(s.nextBid * (1 + feePct / 100)))}
@@ -307,6 +310,24 @@ export default function Live() {
           </div>
         </div>
       </div>
+      {/* Run list — Copart's lane order with results */}
+      {s.lotList?.length > 1 && (
+        <div className="card mt-6 p-4">
+          <p className="label">Lane run list · {s.totalLots} lots</p>
+          <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-sm font-mono max-h-52 overflow-y-auto">
+            {s.lotList.map((l) => (
+              <div key={l.id} className={`flex justify-between rounded px-2 py-1 ${l.num - 1 === s.lotIndex ? "bg-gold/15 text-ink font-bold" : ""}`}>
+                <span className="truncate">
+                  {l.num - 1 === s.lotIndex ? "▶" : l.status === "sold" ? "✓" : l.status === "passed" ? "✗" : "·"} #{l.num} {l.title}
+                </span>
+                <span className={l.status === "sold" ? "text-live" : l.status === "passed" ? "text-sold" : "text-sand"}>
+                  {l.status === "sold" ? `GH₵ ${l.final_price?.toLocaleString()}` : l.status === "passed" ? "passed" : `GH₵ ${l.start_price?.toLocaleString()}`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {celebrate && (
         <>
           <Confetti />
