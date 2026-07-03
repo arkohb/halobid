@@ -5,16 +5,21 @@ export default function Admin() {
   const [tab, setTab] = useState("users");
   const [users, setUsers] = useState([]);
   const [lots, setLots] = useState([]);
+  const [payouts, setPayouts] = useState([]);
+  const [deliveries, setDeliveries] = useState([]);
   const [ev, setEv] = useState({ title: "", description: "", starts_at: "" });
   const [msg, setMsg] = useState("");
 
   const load = () => {
     api.get("/admin/users").then((r) => setUsers(r.data));
     api.get("/admin/lots").then((r) => setLots(r.data));
+    api.get("/admin/payouts").then((r) => setPayouts(r.data));
+    api.get("/admin/deliveries").then((r) => setDeliveries(r.data));
   };
   useEffect(load, []);
 
   const setStatus = (id, status) => api.post(`/admin/users/${id}/status`, { status }).then(load);
+  const decideKyc = (id, status) => api.post(`/admin/users/${id}/kyc`, { status }).then(load);
   const setLot = (id, status) => api.post(`/admin/lots/${id}/status`, { status }).then(load);
   const createEvent = async () => {
     setMsg("");
@@ -24,14 +29,14 @@ export default function Admin() {
     } catch (e) { setMsg(e.response?.data?.error || "Could not create event."); }
   };
 
-  const pendingU = users.filter((u) => u.status === "pending");
+  const pendingU = users.filter((u) => u.kyc_status === "submitted");
   const pendingL = lots.filter((l) => l.status === "pending");
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-10">
       <h1 className="font-display text-4xl text-ink mb-6">Auction house control</h1>
       <div className="flex gap-2 mb-6">
-        {[["users", `Verify users (${pendingU.length})`], ["lots", `Approve lots (${pendingL.length})`], ["events", "Schedule event"]].map(([k, t]) => (
+        {[["users", `KYC reviews (${pendingU.length})`], ["lots", `Approve lots (${pendingL.length})`], ["events", "Schedule event"], ["payouts", `Payouts (${payouts.filter((p) => p.escrow_status === "released" && !p.paid_out).length})`], ["deliveries", `HaloRide (${deliveries.filter((d) => d.status !== "delivered" && d.status !== "cancelled").length})`]].map(([k, t]) => (
           <button key={k} onClick={() => setTab(k)}
             className={`rounded-xl px-4 py-2 border ${tab === k ? "border-gold text-goldBright" : "border-line text-sand"}`}>{t}</button>
         ))}
@@ -46,10 +51,16 @@ export default function Admin() {
                 <p className="text-sand/80 text-sm font-mono">{u.email} · {u.phone || "no phone"}</p>
               </div>
               <div className="flex items-center gap-2">
-                <span className={`tag ${u.status === "verified" ? "border-live text-live" : u.status === "rejected" ? "border-sold text-sold" : "border-gold text-goldBright"}`}>{u.status}</span>
-                {u.status === "pending" && <>
-                  <button className="btn-gold !py-1.5" onClick={() => setStatus(u.id, "verified")}>Verify</button>
-                  <button className="btn-ghost !py-1.5" onClick={() => setStatus(u.id, "rejected")}>Reject</button>
+                <span className={`tag ${
+                  u.kyc_status === "approved" ? "border-live text-live"
+                  : u.kyc_status === "submitted" ? "border-gold text-goldBright"
+                  : u.kyc_status === "rejected" ? "border-sold text-sold"
+                  : "border-line text-sand"}`}>
+                  {u.kyc_status === "approved" ? "KYC approved" : u.kyc_status === "submitted" ? "KYC review" : u.kyc_status === "rejected" ? "KYC rejected" : "no KYC"}
+                </span>
+                {u.kyc_status === "submitted" && <>
+                  <button className="btn-gold !py-1.5" onClick={() => decideKyc(u.id, "approved")}>Approve KYC</button>
+                  <button className="btn-ghost !py-1.5" onClick={() => decideKyc(u.id, "rejected")}>Reject</button>
                 </>}
               </div>
             </div>
@@ -78,6 +89,57 @@ export default function Admin() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {tab === "payouts" && (
+        <div className="space-y-3">
+          {payouts.map((p) => (
+            <div key={p.id} className="card p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-ink font-semibold">{p.title} <span className="font-mono text-goldBright">GH₵ {p.final_price?.toLocaleString()}</span></p>
+                <p className="text-sand text-sm">Seller · {p.seller_name} ({p.seller_phone || "no phone"}) · Buyer · {p.buyer_name}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {p.paid_out
+                  ? <span className="tag border-live text-live">Payout sent</span>
+                  : p.escrow_status === "released"
+                  ? <button className="btn-gold !py-1.5" onClick={() => api.post(`/admin/payouts/${p.id}/paid`).then(load)}>Mark payout sent</button>
+                  : <span className={`tag ${p.escrow_status === "disputed" ? "border-sold text-sold" : "border-gold text-goldBright"}`}>
+                      {p.escrow_status === "disputed" ? "Disputed" : "In escrow"}
+                    </span>}
+              </div>
+            </div>
+          ))}
+          {!payouts.length && <p className="text-sand">No paid sales yet — payouts appear here after buyers pay.</p>}
+        </div>
+      )}
+
+      {tab === "deliveries" && (
+        <div className="space-y-3">
+          {deliveries.map((d) => {
+            const NEXT = { requested: "accepted", accepted: "in_transit", in_transit: "delivered" };
+            const NEXT_LABEL = { requested: "Assign rider", accepted: "Mark in transit", in_transit: "Mark delivered" };
+            return (
+              <div key={d.id} className="card p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-ink font-semibold">HB-{String(d.id).padStart(5, "0")} · {d.title}</p>
+                  <p className="text-sand text-sm">To · {d.dropoff_address} · {d.dropoff_phone} ({d.buyer_name})</p>
+                  <p className="text-sand text-sm">From · {d.seller_name} ({d.seller_phone || "no phone"}){d.note ? ` · “${d.note}”` : ""}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`tag ${d.status === "delivered" ? "border-live text-live" : "border-gold text-goldBright"}`}>{d.status.replace("_", " ")}</span>
+                  {NEXT[d.status] && (
+                    <button className="btn-gold !py-1.5"
+                      onClick={() => api.post(`/admin/deliveries/${d.id}/status`, { status: NEXT[d.status] }).then(load)}>
+                      {NEXT_LABEL[d.status]}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {!deliveries.length && <p className="text-sand">No HaloRide requests yet.</p>}
         </div>
       )}
 

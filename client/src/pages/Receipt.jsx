@@ -54,9 +54,13 @@ export default function Receipt() {
             <p className="label">Item</p>
             <p className="font-display text-2xl text-ink">{r.item}</p>
             {r.description && <p className="text-sand text-sm mt-1">{r.description}</p>}
-            <div className="flex items-end justify-between mt-4">
-              <p className="text-sand text-sm">Hammer price</p>
-              <p className="font-mono font-bold text-3xl text-goldBright tabular-nums">{cedis(r.hammer_price)}</p>
+            <div className="mt-4 space-y-1.5">
+              <div className="flex justify-between text-sm"><span className="text-sand">Hammer price</span><span className="font-mono text-ink">{cedis(r.hammer_price)}</span></div>
+              {r.buyer_fee > 0 && <div className="flex justify-between text-sm"><span className="text-sand">Buyer fee</span><span className="font-mono text-ink">{cedis(r.buyer_fee)}</span></div>}
+              <div className="flex items-end justify-between border-t border-line pt-2">
+                <p className="text-sand text-sm">Total paid</p>
+                <p className="font-mono font-bold text-3xl text-goldBright tabular-nums">{cedis(r.total_paid)}</p>
+              </div>
             </div>
           </div>
 

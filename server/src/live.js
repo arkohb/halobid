@@ -1,4 +1,5 @@
 import db from "./db.js";
+import { notify } from "./notify.js";
 
 const BID_WINDOW_MS = 30000;   // timer resets to 30s on every bid — one full ring rotation
 const FIRST_LOT_MS = 30000;    // first look at a lot: 30s
@@ -27,6 +28,7 @@ function publicState(s) {
       id: lot.id, title: lot.title, description: lot.description,
       image_url: lot.image_url, start_price: lot.start_price,
     },
+    lotList: s.lots.map((l) => ({ id: l.id, title: l.title })),
     currentBid: s.currentBid,
     nextBid: s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : (lot ? lot.start_price : 0),
     leaderName: s.leaderName,
@@ -55,6 +57,7 @@ export function startEvent(io, eventId) {
     eventId, lots, idx: -1, phase: "pause",
     currentBid: null, leaderId: null, leaderName: null, bidCount: 0,
     endsAt: null, windowMs: FIRST_LOT_MS, lastResult: null, recentBids: [], timer: null,
+    proxies: new Map(), outbidNotified: new Set(),
   };
   engines.set(eventId, s);
   advance(io, s);
@@ -78,9 +81,18 @@ function advance(io, s) {
   s.phase = "running";
   s.currentBid = null; s.leaderId = null; s.leaderName = null;
   s.bidCount = 0; s.recentBids = [];
+  s.proxies = new Map(); s.outbidNotified = new Set();
+  // Load pre-bids placed before the lane opened
+  const lot = s.lots[s.idx];
+  const pre = db.prepare(
+    `SELECT p.max, u.id uid, u.name FROM prebids p JOIN users u ON u.id=p.user_id
+     WHERE p.lot_id=? AND u.kyc_status='approved' AND u.deposit_paid=1 AND u.status='verified'`
+  ).all(lot.id);
+  for (const p of pre) s.proxies.set(p.uid, { max: p.max, name: p.name });
   s.windowMs = FIRST_LOT_MS;
   s.endsAt = Date.now() + FIRST_LOT_MS;
   s.timer = setTimeout(() => closeLot(io, s), FIRST_LOT_MS);
+  resolveProxies(s, lot);
   broadcast(io, s);
 }
 
@@ -98,35 +110,89 @@ function closeLot(io, s) {
     outcome = "passed";
     db.prepare("UPDATE lots SET status='passed' WHERE id=?").run(lot.id);
   }
-  s.lastResult = { title: lot.title, outcome, price: s.currentBid, winnerName: s.leaderName };
+  s.lastResult = { title: lot.title, outcome, price: s.currentBid, winnerName: s.leaderName, winnerId: s.leaderId };
+  if (outcome === "sold" && s.leaderId)
+    notify(s.leaderId, "You won the lot! 🎉",
+      `${lot.title} is yours at GH₵ ${s.currentBid.toLocaleString()}. Pay from your dashboard to start the escrow.`, { sms: true });
   s.phase = "pause";
   s.endsAt = Date.now() + PAUSE_MS;
   broadcast(io, s);
   s.timer = setTimeout(() => advance(io, s), PAUSE_MS);
 }
 
-export function placeBid(io, eventId, user) {
-  const s = engines.get(Number(eventId));
-  if (!s || s.phase !== "running") return { error: "No lot is open for bidding." };
-  if (user.role !== "bidder" || user.status !== "verified")
-    return { error: "Only verified bidders can bid." };
-  if (!user.kyc_submitted) return { error: "Complete KYC verification before bidding." };
-  if (!user.deposit_paid) return { error: "Pay your bidder deposit to unlock bidding." };
-  if (s.leaderId === user.id) return { error: "You are already the high bidder." };
+function bidderGate(s, user) {
+  if (!s || s.phase !== "running") return "No lot is open for bidding.";
+  if (!user || user.role !== "bidder" || user.status !== "verified") return "Only verified bidders can bid.";
+  if (user.kyc_status !== "approved")
+    return user.kyc_submitted ? "Your KYC is still under review." : "Complete KYC verification before bidding.";
+  if (!user.deposit_paid) return "Pay your bidder deposit to unlock bidding.";
+  return null;
+}
 
-  const lot = s.lots[s.idx];
-  const amount = s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : lot.start_price;
+function applyBid(s, lot, userId, userName, amount, auto) {
+  const prevLeader = s.leaderId;
   s.currentBid = amount;
-  s.leaderId = user.id;
-  s.leaderName = user.name;
+  s.leaderId = userId;
+  s.leaderName = userName;
   s.bidCount += 1;
-  s.recentBids.unshift({ name: user.name, amount, at: Date.now() });
-  db.prepare("INSERT INTO bids (lot_id, bidder_id, amount) VALUES (?,?,?)").run(lot.id, user.id, amount);
+  s.recentBids.unshift({ name: userName, amount, at: Date.now() + s.bidCount, auto });
+  db.prepare("INSERT INTO bids (lot_id, bidder_id, amount) VALUES (?,?,?)").run(lot.id, userId, amount);
+  if (prevLeader && prevLeader !== userId && !s.outbidNotified.has(prevLeader)) {
+    s.outbidNotified.add(prevLeader);
+    notify(prevLeader, "You've been outbid",
+      `Someone topped your bid on ${lot.title}. The counter is at GH₵ ${amount.toLocaleString()} — jump back in!`);
+  }
+}
 
+// Auto-bid war: highest max-bid holder counter-bids until stable
+function resolveProxies(s, lot) {
+  let applied = 0, guard = 0;
+  while (guard++ < 300) {
+    const next = s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : lot.start_price;
+    let best = null;
+    for (const [uid, p] of s.proxies) {
+      if (uid !== s.leaderId && p.max >= next && (!best || p.max > best.p.max)) best = { uid, p };
+    }
+    if (!best) break;
+    applyBid(s, lot, best.uid, best.p.name, next, true);
+    applied++;
+  }
+  return applied;
+}
+
+function resetClock(io, s) {
   clearTimeout(s.timer);
   s.windowMs = BID_WINDOW_MS;
   s.endsAt = Date.now() + BID_WINDOW_MS;
   s.timer = setTimeout(() => closeLot(io, s), BID_WINDOW_MS);
   broadcast(io, s);
+}
+
+export function placeBid(io, eventId, user) {
+  const s = engines.get(Number(eventId));
+  const gateError = bidderGate(s, user);
+  if (gateError) return { error: gateError };
+  if (s.leaderId === user.id) return { error: "You are already the high bidder." };
+
+  const lot = s.lots[s.idx];
+  const amount = s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : lot.start_price;
+  applyBid(s, lot, user.id, user.name, amount, false);
+  resolveProxies(s, lot);
+  resetClock(io, s);
   return { ok: true };
+}
+
+export function setMaxBid(io, eventId, user, max) {
+  const s = engines.get(Number(eventId));
+  const gateError = bidderGate(s, user);
+  if (gateError) return { error: gateError };
+  max = Number(max);
+  const lot = s.lots[s.idx];
+  const minimum = s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : lot.start_price;
+  if (!max || max < minimum) return { error: `Your max must be at least GH₵ ${minimum.toLocaleString()}.` };
+  s.proxies.set(user.id, { max, name: user.name });
+  const applied = resolveProxies(s, lot);
+  if (applied) resetClock(io, s);
+  else broadcast(io, s);
+  return { ok: true, max };
 }

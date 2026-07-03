@@ -41,6 +41,9 @@ ADMIN_PASSWORD=<strong password>
 PAYSTACK_SECRET_KEY=sk_live_or_test_...
 DEPOSIT_AMOUNT=300
 DB_PATH=/data/halobid.db
+# Optional — enables SMS alerts (outbid, wins, escrow, lane reminders):
+TERMII_API_KEY=
+TERMII_SENDER=HaloBid
 ```
 
 4. Deploy → copy the public URL (e.g. `https://halobid-production.up.railway.app`).
@@ -71,7 +74,7 @@ Sign in as the seeded admin (env credentials) to verify users, approve lots, and
 ## Auction engine knobs (`server/src/live.js`)
 
 - `FIRST_LOT_MS` — opening window per lot (30s)
-- `BID_WINDOW_MS` — clock reset on every bid (15s, anti-snipe)
+- `BID_WINDOW_MS` — clock reset on every bid (30s — one full ring rotation)
 - `PAUSE_MS` — SOLD/PASSED stamp duration between lots (7s)
 - `nextIncrement()` — Copart-style bid ladder in GHS
 

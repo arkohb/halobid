@@ -8,7 +8,10 @@ export default function Seller() {
   const { user } = useAuth();
   const [lots, setLots] = useState([]);
   const [events, setEvents] = useState([]);
-  const [f, setF] = useState({ event_id: "", title: "", description: "", start_price: "", reserve_price: "" });
+  const EMPTY = { event_id: "", title: "", description: "", start_price: "", reserve_price: "", category: "Other", condition: "Good", defects: "", buy_now_price: "" };
+  const [f, setF] = useState(EMPTY);
+  const CATEGORIES = ["Vehicles", "Phones & Electronics", "Fashion", "Home & Furniture", "Other"];
+  const CONDITIONS = ["New", "Like New", "Good", "Fair", "Salvage"];
   const [images, setImages] = useState([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,15 +35,15 @@ export default function Seller() {
     try {
       await api.post("/seller/lots", { ...f, images });
       setMsg("Item submitted — it will appear in the lane once approved.");
-      setF({ event_id: "", title: "", description: "", start_price: "", reserve_price: "" });
+      setF(EMPTY);
       setImages([]);
       load();
     } catch (e) { setMsg(e.response?.data?.error || "Could not submit item."); }
     setBusy(false);
   };
 
-  if (!user.kyc_submitted) return <NeedsKyc />;
-  if (user.status !== "verified") return <Pending role="seller" />;
+  if (user.kyc_status === "none" || user.kyc_status === "rejected") return <NeedsKyc rejected={user.kyc_status === "rejected"} />;
+  if (user.kyc_status === "submitted" || user.status !== "verified") return <Pending role="seller" />;
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-10 grid lg:grid-cols-2 gap-8">
@@ -53,8 +56,24 @@ export default function Seller() {
         </select>
         <label className="label">Item title</label>
         <input className="input mb-4" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="iPhone 13 Pro · 256GB" />
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <div>
+            <label className="label">Category</label>
+            <select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+              {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="label">Condition</label>
+            <select className="input" value={f.condition} onChange={(e) => setF({ ...f, condition: e.target.value })}>
+              {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </div>
+        </div>
         <label className="label">Description</label>
-        <textarea className="input mb-4" rows="3" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Condition, accessories, pickup location…" />
+        <textarea className="input mb-4" rows="3" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Accessories, history, pickup location…" />
+        <label className="label">Known faults / defects (honesty builds your rating)</label>
+        <textarea className="input mb-4" rows="2" value={f.defects} onChange={(e) => setF({ ...f, defects: e.target.value })} placeholder="e.g. small crack on the back, battery holds ~80%…" />
 
         <label className="label">Photos · {images.length}/10</label>
         <input type="file" accept="image/*" multiple onChange={onFiles} disabled={images.length >= 10}
@@ -81,6 +100,10 @@ export default function Seller() {
             <label className="label">Reserve (optional)</label>
             <input type="number" className="input" value={f.reserve_price} onChange={(e) => setF({ ...f, reserve_price: e.target.value })} />
           </div>
+          <div className="col-span-2">
+            <label className="label">⚡ Buy It Now price (optional — sells instantly before the lane)</label>
+            <input type="number" className="input" value={f.buy_now_price} onChange={(e) => setF({ ...f, buy_now_price: e.target.value })} />
+          </div>
         </div>
         <button className="btn-gold w-full" disabled={busy} onClick={submit}>{busy ? "Uploading…" : "Submit for approval"}</button>
         {msg && <p className="text-goldBright text-sm mt-3">{msg}</p>}
@@ -99,10 +122,28 @@ export default function Seller() {
                 <span className={`tag ${l.status === "sold" ? "border-live text-live" : l.status === "approved" ? "border-gold text-goldBright" : l.status === "rejected" || l.status === "passed" ? "border-sold text-sold" : "border-line text-sand"}`}>{l.status}</span>
               </div>
               {l.status === "sold" && (
-                <p className="font-mono text-sm text-goldBright mt-2">
-                  Hammer price GH₵ {l.final_price?.toLocaleString()} · won by {l.winner_name} ·{" "}
-                  {l.paid ? <Link className="underline" to={`/receipt/${l.id}`}>View receipt</Link> : "payment pending"}
-                </p>
+                <div className="mt-2">
+                  <p className="font-mono text-sm text-goldBright">
+                    Hammer price GH₵ {l.final_price?.toLocaleString()} · won by {l.winner_name} ·{" "}
+                    {l.paid ? <Link className="underline" to={`/receipt/${l.id}`}>Receipt</Link> : "payment pending"}
+                  </p>
+                  {l.paid && (
+                    <p className="text-xs mt-1">
+                      {l.paid_out
+                        ? <span className="text-live">✓ Payout sent</span>
+                        : l.escrow_status === "released"
+                        ? <span className="text-goldBright">Funds released — payout on the way</span>
+                        : l.escrow_status === "disputed"
+                        ? <span className="text-sold">Buyer raised an issue — HaloBid is reviewing</span>
+                        : <span className="text-sand">Buyer inspecting · funds in escrow{l.inspection_ends ? ` until ${new Date(l.inspection_ends + "Z").toLocaleDateString("en-GH")}` : ""}</span>}
+                    </p>
+                  )}
+                  {l.delivery_status && (
+                    <p className="text-xs mt-1 text-goldBright">
+                      🚚 HaloRide · {l.delivery_status === "requested" ? "pickup requested — have the item ready" : l.delivery_status.replace("_", " ")}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -119,21 +160,25 @@ export function Pending({ role }) {
       <div className="card p-8 text-center">
         <p className="font-display text-2xl text-goldBright mb-2">Verification in progress</p>
         <p className="text-sand">
-          Your KYC has been submitted. Our team reviews every {role} account before trading opens — you'll be able to
-          {role === "seller" ? " list items" : " bid"} as soon as a HaloBid admin verifies you, usually within a day.
+          Your KYC is under review. A HaloBid admin checks every submitted ID before trading opens — you'll be able to
+          {role === "seller" ? " list items" : " bid"} the moment your KYC is approved, usually within a day.
         </p>
       </div>
     </div>
   );
 }
 
-export function NeedsKyc() {
+export function NeedsKyc({ rejected }) {
   return (
     <div className="max-w-md mx-auto px-4 py-16">
       <div className="card p-8 text-center">
-        <p className="font-display text-2xl text-goldBright mb-2">One step left</p>
-        <p className="text-sand mb-5">Complete your identity check so our team can verify your account.</p>
-        <Link to="/kyc" className="btn-gold inline-block">Complete KYC</Link>
+        <p className="font-display text-2xl text-goldBright mb-2">{rejected ? "KYC not approved" : "One step left"}</p>
+        <p className="text-sand mb-5">
+          {rejected
+            ? "Your submission couldn't be approved — usually a blurry photo or a mismatched ID number. Resubmit with a clear photo of a valid ID."
+            : "Complete your identity check so our team can verify your account."}
+        </p>
+        <Link to="/kyc" className="btn-gold inline-block">{rejected ? "Resubmit KYC" : "Complete KYC"}</Link>
       </div>
     </div>
   );

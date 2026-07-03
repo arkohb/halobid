@@ -68,6 +68,67 @@ addColumn("users", "id_number TEXT");
 addColumn("users", "id_image TEXT");
 addColumn("users", "kyc_submitted INTEGER NOT NULL DEFAULT 0");
 addColumn("lots", "images TEXT");
+addColumn("users", "kyc_status TEXT NOT NULL DEFAULT 'none'"); // none | submitted | approved | rejected
+db.exec("UPDATE users SET kyc_status='submitted' WHERE kyc_submitted=1 AND kyc_status='none'");
+db.exec("UPDATE users SET kyc_status='approved' WHERE role='admin'");
+addColumn("lots", "escrow_status TEXT");            // held | released | disputed
+addColumn("lots", "inspection_ends TEXT");
+addColumn("lots", "paid_out INTEGER NOT NULL DEFAULT 0");
+addColumn("events", "reminded INTEGER NOT NULL DEFAULT 0");
+addColumn("lots", "category TEXT DEFAULT 'Other'");
+addColumn("lots", "condition TEXT");
+addColumn("lots", "defects TEXT");
+addColumn("lots", "buy_now_price REAL");
+db.exec(`CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS prebids (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  lot_id INTEGER NOT NULL,
+  max REAL NOT NULL,
+  UNIQUE(user_id, lot_id)
+);
+CREATE TABLE IF NOT EXISTS ratings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lot_id INTEGER NOT NULL UNIQUE,
+  seller_id INTEGER NOT NULL,
+  buyer_id INTEGER NOT NULL,
+  stars INTEGER NOT NULL,
+  comment TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS saved_searches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  query TEXT,
+  category TEXT,
+  max_price REAL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS deliveries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lot_id INTEGER NOT NULL UNIQUE,
+  buyer_id INTEGER NOT NULL,
+  pickup_address TEXT,
+  dropoff_address TEXT NOT NULL,
+  dropoff_phone TEXT NOT NULL,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'requested',  -- requested | accepted | in_transit | delivered | cancelled
+  haloride_ref TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS watchlist (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  lot_id INTEGER NOT NULL,
+  UNIQUE(user_id, lot_id)
+);`);
 
 // Seed super admin from env on first boot
 export function seedAdmin() {

@@ -1,6 +1,8 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Navbar from "./components/Navbar";
+import WelcomeSplash from "./components/WelcomeSplash";
+import { useState } from "react";
 import Landing from "./pages/Landing";
 import Auth from "./pages/Auth";
 import Events from "./pages/Events";
@@ -11,6 +13,21 @@ import Bidder from "./pages/Bidder";
 import PayCallback from "./pages/PayCallback";
 import Kyc from "./pages/Kyc";
 import Receipt from "./pages/Receipt";
+import Browse from "./pages/Browse";
+import Store from "./pages/Store";
+
+function SplashGate() {
+  const { user, farewell, completeSignOut } = useAuth();
+  const [show, setShow] = useState(true);
+  const nav = useNavigate();
+  if (farewell !== null) {
+    const bye = () => { completeSignOut(); nav("/"); };
+    return <WelcomeSplash name={farewell} mode="out" onDone={bye} />;
+  }
+  if (!user || !show || sessionStorage.getItem("halobid_splash") !== "1") return null;
+  const done = () => { sessionStorage.removeItem("halobid_splash"); setShow(false); };
+  return <WelcomeSplash name={user.name} onDone={done} />;
+}
 
 function Guard({ role, children }) {
   const { user, loading } = useAuth();
@@ -24,11 +41,14 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <SplashGate />
         <Navbar />
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/auth" element={<Auth />} />
           <Route path="/events" element={<Events />} />
+          <Route path="/browse" element={<Browse />} />
+          <Route path="/store/:sellerId" element={<Store />} />
           <Route path="/live/:eventId" element={<Live />} />
           <Route path="/pay/callback" element={<PayCallback />} />
           <Route path="/kyc" element={<Guard><Kyc /></Guard>} />

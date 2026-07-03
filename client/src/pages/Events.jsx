@@ -8,8 +8,11 @@ export default function Events() {
   return (
     <div className="max-w-4xl mx-auto px-4 py-10">
       <h1 className="font-display text-4xl text-ink mb-6">Auction calendar</h1>
+      {events.filter((e) => e.status === "live").length > 1 && (
+        <p className="text-sand text-sm mb-4">🔴 {events.filter((e) => e.status === "live").length} lanes are running right now — pick one, or open each in its own tab to follow several at once.</p>
+      )}
       <div className="space-y-4">
-        {events.map((e) => (
+        {[...events].sort((a, b) => (a.status === "live" ? -1 : 0) - (b.status === "live" ? -1 : 0)).map((e) => (
           <div key={e.id} className="card p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2">

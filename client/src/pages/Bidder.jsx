@@ -10,10 +10,19 @@ export default function Bidder() {
   const [events, setEvents] = useState([]);
   const [openLane, setOpenLane] = useState(null);
   const [laneLots, setLaneLots] = useState({});
+  const [watched, setWatched] = useState([]);
+  const [rideFor, setRideFor] = useState(null);
+  const [ride, setRide] = useState({ dropoff_address: "", dropoff_phone: "", note: "" });
+  const [rideErr, setRideErr] = useState("");
+  const [feePct, setFeePct] = useState(0);
+  const [rateFor, setRateFor] = useState(null);
+  const [rating, setRating] = useState({ stars: 5, comment: "" });
 
   useEffect(() => {
     api.get("/bidder/wins").then((r) => setWins(r.data));
     api.get("/events").then((r) => setEvents(r.data));
+    api.get("/watchlist").then((r) => setWatched(r.data)).catch(() => {});
+    api.get("/config").then((r) => setFeePct(r.data.buyer_fee_pct)).catch(() => {});
     refresh();
   }, []);
 
@@ -26,13 +35,37 @@ export default function Bidder() {
     }
   };
 
+  const toggleWatch = async (lotId) => {
+    const { data } = await api.post(`/watchlist/${lotId}`);
+    setWatched((w) => (data.watched ? [...w, lotId] : w.filter((id) => id !== lotId)));
+  };
+
   const pay = async (type, lot_id) => {
     const { data } = await api.post("/payments/init", { type, lot_id });
     window.location.href = data.url;
   };
 
-  if (!user.kyc_submitted) return <NeedsKyc />;
-  if (user.status !== "verified") return <Pending role="bidder" />;
+  const requestRide = async (lot_id) => {
+    setRideErr("");
+    try {
+      await api.post("/deliveries", { lot_id, ...ride });
+      setRideFor(null); setRide({ dropoff_address: "", dropoff_phone: "", note: "" });
+      api.get("/bidder/wins").then((r) => setWins(r.data));
+    } catch (e) { setRideErr(e.response?.data?.error || "Could not request delivery."); }
+  };
+
+  const submitRating = async (lot_id) => {
+    try {
+      await api.post("/ratings", { lot_id, ...rating });
+      setRateFor(null); setRating({ stars: 5, comment: "" });
+      api.get("/bidder/wins").then((r) => setWins(r.data));
+    } catch (e) { setRideErr(e.response?.data?.error || "Could not submit rating."); }
+  };
+
+  const RIDE_LABEL = { requested: "Pickup requested", accepted: "Rider assigned", in_transit: "On the move", delivered: "Delivered ✓" };
+
+  if (user.kyc_status === "none" || user.kyc_status === "rejected") return <NeedsKyc rejected={user.kyc_status === "rejected"} />;
+  if (user.kyc_status === "submitted" || user.status !== "verified") return <Pending role="bidder" />;
 
   const active = events.filter((e) => e.status !== "ended");
   const past = events.filter((e) => e.status === "ended");
@@ -47,7 +80,7 @@ export default function Bidder() {
             <p className="text-ink font-semibold">Unlock your paddle</p>
             <p className="text-sand text-sm">A one-time refundable deposit activates live bidding on all lanes. Paid securely with Paystack.</p>
           </div>
-          <button className="btn-gold" onClick={() => pay("deposit")}>Pay deposit</button>
+          <button className="btn-gold" onClick={() => pay("deposit")}>Pay deposit · MoMo / Card</button>
         </div>
       )}
 
@@ -80,7 +113,10 @@ export default function Bidder() {
                 {laneLots[e.id]?.length === 0 && <p className="text-sand text-sm">No approved lots in this lane yet.</p>}
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {laneLots[e.id]?.map((l) => (
-                    <div key={l.id} className="bg-panel border border-line rounded-xl overflow-hidden">
+                    <div key={l.id} className="bg-panel border border-line rounded-xl overflow-hidden relative">
+                      <button onClick={() => toggleWatch(l.id)}
+                        aria-label={watched.includes(l.id) ? "Remove from watchlist" : "Add to watchlist"}
+                        className={`absolute top-1.5 right-1.5 z-10 text-xl ${watched.includes(l.id) ? "" : "grayscale opacity-60"}`}>⭐</button>
                       {l.thumb
                         ? <img src={l.thumb} alt={l.title} className="h-28 w-full object-cover" />
                         : <div className="h-28 bg-line/50 flex items-center justify-center text-sand/60 text-sm">No photo</div>}
@@ -107,14 +143,79 @@ export default function Bidder() {
             <div>
               <p className="text-ink font-semibold">{l.title}</p>
               <p className="font-mono text-sm text-goldBright">Hammer price GH₵ {l.final_price?.toLocaleString()}</p>
+              {!l.paid && feePct > 0 &&
+                <p className="text-xs text-sand mt-0.5">Total with {feePct}% buyer fee · GH₵ {(l.final_price * (1 + feePct / 100)).toLocaleString("en-GH", { maximumFractionDigits: 2 })}</p>}
+              {l.escrow_status === "held" && l.inspection_ends &&
+                <p className="text-xs text-sand mt-0.5">Your money is held safely — confirm receipt, or it auto-releases {new Date(l.inspection_ends + "Z").toLocaleString("en-GH")}.</p>}
             </div>
             {l.paid ? (
-              <div className="flex items-center gap-3">
-                <span className="tag border-live text-live">PAID</span>
-                <Link to={`/receipt/${l.id}`} className="btn-ghost !py-1.5">View receipt</Link>
+              <div className="flex flex-wrap items-center gap-2">
+                {l.escrow_status === "held" && <>
+                  <span className="tag border-gold text-goldBright">In escrow</span>
+                  <button className="btn-gold !py-1.5" onClick={() => api.post(`/escrow/${l.id}/confirm`).then(() => window.location.reload())}>
+                    Confirm receipt
+                  </button>
+                  <button className="btn-ghost !py-1.5" onClick={() => api.post(`/escrow/${l.id}/dispute`).then(() => window.location.reload())}>
+                    Report issue
+                  </button>
+                </>}
+                {l.escrow_status === "released" && <>
+                  <span className="tag border-live text-live">COMPLETE</span>
+                  {!l.rating_id && (
+                    <button className="btn-ghost !py-1.5" onClick={() => setRateFor(rateFor === l.id ? null : l.id)}>★ Rate seller</button>
+                  )}
+                </>}
+                {l.escrow_status === "disputed" && <span className="tag border-sold text-sold">DISPUTED · under review</span>}
+                <Link to={`/receipt/${l.id}`} className="btn-ghost !py-1.5">Receipt</Link>
+                {l.delivery_id ? (
+                  <span className={`tag ${l.delivery_status === "delivered" ? "border-live text-live" : "border-gold text-goldBright"}`}>
+                    🚚 {RIDE_LABEL[l.delivery_status] || l.delivery_status}
+                  </span>
+                ) : (
+                  <button className="btn-ghost !py-1.5" onClick={() => setRideFor(rideFor === l.id ? null : l.id)}>
+                    🚚 HaloRide delivery
+                  </button>
+                )}
               </div>
             ) : (
-              <button className="btn-gold" onClick={() => pay("invoice", l.id)}>Pay with Paystack</button>
+              <button className="btn-gold" onClick={() => pay("invoice", l.id)}>Pay · MoMo / Card</button>
+            )}
+            {rateFor === l.id && (
+              <div className="w-full border-t border-line pt-3 mt-1 flex flex-wrap gap-2 items-center">
+                <div className="flex gap-1 text-2xl">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button key={n} onClick={() => setRating({ ...rating, stars: n })}
+                      className={n <= rating.stars ? "text-goldBright" : "text-line"}>★</button>
+                  ))}
+                </div>
+                <input className="input flex-1 !py-1.5 text-sm" placeholder="How was the item and the seller?"
+                  value={rating.comment} onChange={(e) => setRating({ ...rating, comment: e.target.value })} />
+                <button className="btn-gold !py-1.5" onClick={() => submitRating(l.id)}>Submit review</button>
+              </div>
+            )}
+            {rideFor === l.id && (
+              <div className="w-full border-t border-line pt-3 mt-1 grid sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="label">Delivery address</label>
+                  <input className="input" value={ride.dropoff_address} onChange={(e) => setRide({ ...ride, dropoff_address: e.target.value })}
+                    placeholder="House number, street, area, city" />
+                </div>
+                <div>
+                  <label className="label">Phone for the rider</label>
+                  <input className="input" value={ride.dropoff_phone} onChange={(e) => setRide({ ...ride, dropoff_phone: e.target.value })}
+                    placeholder="024 000 0000" />
+                </div>
+                <div>
+                  <label className="label">Note (optional)</label>
+                  <input className="input" value={ride.note} onChange={(e) => setRide({ ...ride, note: e.target.value })}
+                    placeholder="Landmark, call on arrival…" />
+                </div>
+                {rideErr && <p className="text-sold text-sm sm:col-span-2">{rideErr}</p>}
+                <button className="btn-gold sm:col-span-2" onClick={() => requestRide(l.id)}
+                  disabled={!ride.dropoff_address || !ride.dropoff_phone}>
+                  Request HaloRide pickup
+                </button>
+              </div>
             )}
           </div>
         ))}

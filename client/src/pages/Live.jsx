@@ -5,6 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import RingTimer from "../components/RingTimer";
 import api from "../api";
 import { sounds } from "../sounds";
+import { Confetti, ShareWinCard } from "../components/WinnerCelebration";
 
 const cedis = (n) => "GH₵ " + Number(n || 0).toLocaleString("en-GH", { minimumFractionDigits: 0 });
 
@@ -17,6 +18,13 @@ export default function Live() {
   const [images, setImages] = useState([]);
   const [imgIdx, setImgIdx] = useState(0);
   const [soundOn, setSoundOn] = useState(true);
+  const [viewers, setViewers] = useState(0);
+  const [paddles, setPaddles] = useState([]);
+  const [maxInput, setMaxInput] = useState("");
+  const [myMax, setMyMax] = useState(null);
+  const [watched, setWatched] = useState([]);
+  const [celebrate, setCelebrate] = useState(null);
+  const [feePct, setFeePct] = useState(0);
   const soundRef = useRef(true);
   soundRef.current = soundOn;
   const lastSecond = useRef(null);
@@ -28,10 +36,13 @@ export default function Live() {
     const socket = getSocket();
     socket.emit("join_event", eventId);
     socket.on("auction_state", setS);
+    socket.on("viewers", setViewers);
+    if (user) api.get("/watchlist").then((r) => setWatched(r.data)).catch(() => {});
+    api.get("/config").then((r) => setFeePct(r.data.buyer_fee_pct)).catch(() => {});
     const t = setInterval(() => setNow(Date.now()), 250);
     const unlock = () => sounds.unlock();
     window.addEventListener("pointerdown", unlock, { once: true });
-    return () => { socket.off("auction_state", setS); clearInterval(t); window.removeEventListener("pointerdown", unlock); };
+    return () => { socket.off("auction_state", setS); socket.off("viewers", setViewers); clearInterval(t); window.removeEventListener("pointerdown", unlock); };
   }, [eventId]);
 
   // Fetch gallery when the lot changes
@@ -71,11 +82,44 @@ export default function Live() {
     prevLeaderId.current = s?.leaderId ?? prevLeaderId.current;
   }, [s?.recentBids, s?.leaderId]);
 
-  // Hammer sound on SOLD/PASSED
+  // Auctioneer voice
+  const speak = (text) => {
+    if (!soundRef.current || !window.speechSynthesis) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.05; u.pitch = 0.9;
+    window.speechSynthesis.speak(u);
+  };
+  const spokenRef = useRef({});
   useEffect(() => {
-    if (s?.phase === "pause" && lastPhase.current === "running" && soundRef.current) sounds.sold();
+    if (s?.phase !== "running" || !s?.leaderName) { spokenRef.current = {}; return; }
+    const whole = Math.ceil(secsLeft);
+    if (whole === 10 && !spokenRef.current.once) { spokenRef.current.once = true; speak("Going once"); }
+    if (whole === 5 && !spokenRef.current.twice) { spokenRef.current.twice = true; speak("Going twice"); }
+  }, [secsLeft, s?.phase, s?.leaderName]);
+
+  // Hammer sound + voice + winner celebration on SOLD/PASSED
+  useEffect(() => {
+    if (s?.phase === "pause" && lastPhase.current === "running") {
+      if (soundRef.current) sounds.sold();
+      spokenRef.current = {};
+      if (s.lastResult?.outcome === "sold") {
+        speak("Sold!");
+        if (user && s.lastResult.winnerId === user.id)
+          setCelebrate({ item: s.lastResult.title, price: s.lastResult.price });
+      } else if (s.lastResult) speak("Passed");
+    }
     lastPhase.current = s?.phase;
   }, [s?.phase]);
+
+  // Paddle raise animation on each new bid
+  useEffect(() => {
+    const b = s?.recentBids?.[0];
+    if (!b) return;
+    const id = b.at;
+    setPaddles((p) => [...p.slice(-6), { id, left: 15 + Math.random() * 70, auto: b.auto }]);
+    const t = setTimeout(() => setPaddles((p) => p.filter((x) => x.id !== id)), 1300);
+    return () => clearTimeout(t);
+  }, [s?.recentBids?.[0]?.at]);
 
   const start = () => getSocket().emit("start_event", eventId, (r) => r?.error && setErr(r.error));
   const bid = () => {
@@ -85,6 +129,13 @@ export default function Live() {
   const payDeposit = async () => {
     const { data } = await api.post("/payments/init", { type: "deposit" });
     window.location.href = data.url;
+  };
+  const submitMax = () => {
+    setErr("");
+    getSocket().emit("set_max_bid", eventId, Number(maxInput), (r) => {
+      if (r?.error) return setErr(r.error);
+      setMyMax(r.max); setMaxInput("");
+    });
   };
 
   const callout =
@@ -120,7 +171,10 @@ export default function Live() {
   return (
     <Shell>
       <div className="flex items-center justify-between mb-4">
-        <span className="tag border-live text-live">● LIVE</span>
+        <div className="flex items-center gap-3">
+          <span className="tag border-live text-live">● LIVE</span>
+          <span className="text-sand text-sm">👀 {viewers} watching</span>
+        </div>
         <div className="flex items-center gap-3">
           <button className="btn-ghost !py-1 !px-3 text-sm" onClick={() => setSoundOn(!soundOn)}
             aria-label={soundOn ? "Mute counter sounds" : "Unmute counter sounds"}>
@@ -129,6 +183,23 @@ export default function Live() {
           <span className="font-mono text-sand text-sm">LOT {s.lotIndex + 1} / {s.totalLots}</span>
         </div>
       </div>
+
+      {(() => {
+        if (!watched.length || !s.lotList) return null;
+        const upcoming = s.lotList.map((l, i) => ({ ...l, i })).filter((l) => l.i >= s.lotIndex && watched.includes(l.id));
+        if (!upcoming.length) return null;
+        const nxt = upcoming[0];
+        return (
+          <div className="card border-gold px-4 py-2.5 mb-4 text-sm flex items-center gap-2">
+            <span>⭐</span>
+            <span className="text-ink">
+              {nxt.i === s.lotIndex
+                ? <><strong>{nxt.title}</strong> from your watchlist is up right now!</>
+                : <><strong>{nxt.title}</strong> from your watchlist is {nxt.i - s.lotIndex} lot{nxt.i - s.lotIndex > 1 ? "s" : ""} away.</>}
+            </span>
+          </div>
+        );
+      })()}
 
       <div className="grid lg:grid-cols-2 gap-6">
         {/* Lot panel with gallery */}
@@ -162,7 +233,12 @@ export default function Live() {
         </div>
 
         {/* Counter panel */}
-        <div className="card p-6 flex flex-col items-center shadow-glow">
+        <div className="card p-6 flex flex-col items-center shadow-glow relative overflow-hidden">
+          {paddles.map((p) => (
+            <span key={p.id} aria-hidden="true" className="paddle-float absolute bottom-24 text-3xl pointer-events-none" style={{ left: `${p.left}%` }}>
+              {p.auto ? "🤖" : "🖐️"}
+            </span>
+          ))}
           {callout && (
             <p className={`font-display tracking-[0.3em] text-sm mb-3 ${secsLeft <= 10 ? "text-sold" : "text-goldBright"}`}>
               {callout}
@@ -190,9 +266,26 @@ export default function Live() {
               </button>
             ) : (
               <button onClick={payDeposit} className="btn-ghost w-full max-w-xs mt-5">
-                Pay bidder deposit to unlock bidding
+                Pay bidder deposit (MoMo / Card) to unlock bidding
               </button>
             )
+          )}
+          {feePct > 0 && s.phase === "running" && (
+            <p className="text-[11px] text-sand mt-2">
+              Winning adds a {feePct}% buyer fee · next bid totals {cedis(Math.round(s.nextBid * (1 + feePct / 100)))}
+            </p>
+          )}
+          {s.phase === "running" && user?.role === "bidder" && user.deposit_paid && (
+            <div className="w-full max-w-xs mt-3">
+              {myMax && <p className="text-xs text-goldBright text-center mb-1.5">🤖 Auto-bidding for you up to GH₵ {myMax.toLocaleString()}</p>}
+              <div className="flex gap-2">
+                <input type="number" className="input !py-2 text-sm" placeholder="Your max bid (GH₵)"
+                  value={maxInput} onChange={(e) => setMaxInput(e.target.value)} />
+                <button className="btn-ghost !py-2 text-sm whitespace-nowrap" onClick={submitMax} disabled={!maxInput}>
+                  Set max
+                </button>
+              </div>
+            </div>
           )}
           {s.phase === "running" && !user && (
             <p className="text-sand mt-5 text-sm">Sign in as a verified bidder to raise your paddle.</p>
@@ -205,7 +298,7 @@ export default function Live() {
             <ul className="space-y-1.5 max-h-40 overflow-y-auto font-mono text-sm">
               {s.recentBids.map((b, i) => (
                 <li key={b.at + "-" + i} className={`flex justify-between rounded px-2 py-1 ${i === 0 ? "bid-flash" : ""}`}>
-                  <span className="text-sand">{b.name}</span>
+                  <span className="text-sand">{b.name}{b.auto ? " 🤖" : ""}</span>
                   <span className="text-goldBright tabular-nums">{cedis(b.amount)}</span>
                 </li>
               ))}
@@ -214,6 +307,12 @@ export default function Live() {
           </div>
         </div>
       </div>
+      {celebrate && (
+        <>
+          <Confetti />
+          <ShareWinCard item={celebrate.item} price={celebrate.price} onClose={() => setCelebrate(null)} />
+        </>
+      )}
     </Shell>
   );
 }

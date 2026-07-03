@@ -36,8 +36,13 @@ export default function Kyc() {
         <KenteStrip />
         <div className="p-7">
           <h1 className="font-display text-3xl text-ink mb-1">Identity check</h1>
+          {user?.kyc_status === "rejected" && (
+            <p className="bg-sold/10 border border-sold/40 text-sold rounded-xl px-4 py-2.5 text-sm mb-4">
+              Your previous submission was rejected. Please resubmit with a clear, readable photo of a valid ID.
+            </p>
+          )}
           <p className="text-sand text-sm mb-6">
-            Every trader on HaloBid is KYC-verified. Submit a valid ID — our team reviews it before your account is activated.
+            Every trader on HaloBid is KYC-verified. Submit a valid ID — our team reviews and approves it before your account is activated.
           </p>
           <label className="label">ID type</label>
           <select className="input mb-4" value={f.id_type} onChange={(e) => setF({ ...f, id_type: e.target.value })}>
