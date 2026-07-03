@@ -239,6 +239,11 @@ export default function Live() {
               {p.auto ? "🤖" : "🖐️"}
             </span>
           ))}
+          {s.hasReserve && s.phase === "running" && (
+            <span className={`tag mb-2 ${s.reserveMet ? "border-live text-live" : "border-sold text-sold"}`}>
+              {s.reserveMet ? "✓ Reserve met — this lot will sell" : "Reserve not met"}
+            </span>
+          )}
           {callout && (
             <p className={`font-display tracking-[0.3em] text-sm mb-3 ${secsLeft <= 10 ? "text-sold" : "text-goldBright"}`}>
               {callout}

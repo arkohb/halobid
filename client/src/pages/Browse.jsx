@@ -9,18 +9,25 @@ export default function Browse() {
   const [cfg, setCfg] = useState({ categories: [] });
   const [f, setF] = useState({ q: params.get("q") || "", category: params.get("category") || "", min: "", max: "", region: "" });
   const [recent, setRecent] = useState([]);
+  const [recs, setRecs] = useState([]);
   const [lots, setLots] = useState([]);
   const [prebids, setPrebids] = useState({});
   const [preInput, setPreInput] = useState({});
   const [alerts, setAlerts] = useState([]);
   const [msg, setMsg] = useState("");
 
+  const [more, setMore] = useState(false);
   const search = (params = f) =>
-    api.get("/lots/search", { params }).then((r) => setLots(r.data));
+    api.get("/lots/search", { params }).then((r) => { setLots(r.data); setMore(r.data.length === 60); });
+  const loadMore = () =>
+    api.get("/lots/search", { params: { ...f, offset: lots.length } }).then((r) => {
+      setLots([...lots, ...r.data]); setMore(r.data.length === 60);
+    });
 
   useEffect(() => {
     api.get("/config").then((r) => setCfg(r.data));
     try { setRecent(JSON.parse(localStorage.getItem("halobid_recent") || "[]")); } catch { /* ignore */ }
+    if (user) api.get("/recommendations").then((r) => setRecs(r.data)).catch(() => {});
     search();
     if (user) {
       api.get("/prebids/mine").then((r) => setPrebids(r.data)).catch(() => {});
@@ -97,6 +104,25 @@ export default function Browse() {
         </div>
       )}
 
+      {!!recs.length && (
+        <div className="mb-6">
+          <p className="label">✨ Recommended for you</p>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {recs.map((r) => (
+              <Link key={r.id} to={`/lot/${r.id}`} className="card shrink-0 w-40 overflow-hidden hover:border-gold transition">
+                {r.thumb ? <img src={r.thumb} alt="" className="h-24 w-full object-cover" /> : <div className="h-24 bg-line/50" />}
+                <div className="px-2 py-1.5">
+                  <p className="text-xs text-ink font-semibold truncate">{r.title}</p>
+                  <p className="font-mono text-[11px] text-goldBright">
+                    {r.buy_now_price ? `⚡ GH₵ ${r.buy_now_price.toLocaleString()}` : `GH₵ ${r.start_price?.toLocaleString()}`}
+                  </p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+
       {!!recent.length && (
         <div className="mb-6">
           <p className="label">Recently viewed</p>
@@ -126,6 +152,11 @@ export default function Browse() {
                 <Link to={`/lot/${l.id}`} className="text-ink font-semibold hover:text-goldBright">{l.title}</Link>
                 {l.condition && <span className="tag border-line text-sand !text-[10px] shrink-0">{l.condition}</span>}
               </div>
+              {l.specs && Object.keys(l.specs).length > 0 && (
+                <p className="text-goldBright text-xs mt-0.5 font-mono truncate">
+                  {Object.values(l.specs).slice(0, 3).join(" · ")}
+                </p>
+              )}
               <p className="text-sand text-xs mt-0.5">
                 {l.category} · <Link className="underline hover:text-goldBright" to={`/store/${l.seller_id}`}>{l.seller_name}</Link>
               </p>
@@ -158,6 +189,11 @@ export default function Browse() {
           </div>
         ))}
       </div>
+      {more && (
+        <div className="text-center mt-6">
+          <button className="btn-ghost" onClick={loadMore}>Load more lots</button>
+        </div>
+      )}
       {!lots.length && <p className="text-sand">No lots match — widen the filters or save an alert to be notified.</p>}
     </div>
   );

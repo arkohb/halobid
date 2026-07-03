@@ -131,6 +131,60 @@ try {
 
   const searchRes = await get("/lots/search?q=iphone");
   ok("search endpoint", Array.isArray(searchRes));
+
+  const series = await post("/admin/events", { title: "Saturday Lane", starts_at: "2026-08-01T14:00:00Z", repeat_weeks: 3 }, admin.token);
+  ok("recurring events create a weekly series", series.count === 3 && series.ids.length === 3);
+
+  // Relist a passed lot into the new series
+  db.prepare("UPDATE lots SET status='passed' WHERE id=?").run(lot);
+  const sellerTok = (await post("/auth/login", { email: "s@t.com", password: "x" })).token;
+  const relist = await post(`/lots/${lot}/relist`, { event_id: series.ids[0] }, sellerTok);
+  ok("seller relists a passed lot", !!relist.id);
+  const stats = await get("/admin/stats", admin.token);
+  ok("admin stats aggregate", typeof stats.money.gmv === "number" && typeof stats.sell_through !== "undefined");
+
+  // Seller withdraws the relisted lot
+  const wd = await fetch(BASE + `/seller/lots/${relist.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${sellerTok}` } }).then((r) => r.json());
+  ok("seller withdraws a lot", wd.ok === true);
+
+  // Admin cancels one lane of the series
+  const cancel = await post(`/admin/events/${series.ids[2]}/cancel`, {}, admin.token);
+  ok("admin cancels a scheduled lane", cancel.ok === true);
+  const evs = await get("/events");
+  ok("cancelled lane hidden from public calendar", !evs.some((e) => e.id === series.ids[2]));
+
+  // Offers: buyer offers → seller counters → buyer accepts counter → sold
+  const offLot = db.prepare(
+    "INSERT INTO lots (event_id,seller_id,title,start_price,status) VALUES (?,?,?,?, 'approved')"
+  ).run(series.ids[0], seller, "Offer Sofa", 800).lastInsertRowid;
+  // Approve REST bidder for trading gates and give power
+  const yawId = (await get("/auth/me", relog.token)).user.id;
+  db.prepare("UPDATE users SET deposit_paid=1, deposit_total=300 WHERE id=?").run(yawId);
+  const off = await post(`/lots/${offLot}/offers`, { amount: 600 }, relog.token);
+  ok("buyer makes an offer", !!off.id);
+  const counter = await post(`/offers/${off.id}/respond`, { action: "counter", counter_amount: 700 }, sellerTok);
+  ok("seller counters", counter.ok === true);
+  const acc = await post(`/offers/${off.id}/accept-counter`, {}, relog.token);
+  ok("buyer accepts counter — lot sells", acc.ok === true);
+  const soldLot = db.prepare("SELECT * FROM lots WHERE id=?").get(offLot);
+  ok("offer sale sets winner, price, deadline", soldLot.status === "sold" && soldLot.final_price === 700 && soldLot.winner_id === yawId && !!soldLot.pay_deadline);
+
+  const recs = await get("/recommendations", relog.token);
+  ok("recommendations endpoint", Array.isArray(recs));
+  const hist = await get("/payments/history", relog.token);
+  ok("payment history endpoint", Array.isArray(hist));
+
+  // Category-specific specs: vehicle listing keeps allowed keys, drops junk
+  const vres = await post("/seller/lots", {
+    event_id: series.ids[0], title: "Toyota Corolla 2016", start_price: 45000, category: "Vehicles",
+    specs: { make: "Toyota", model: "Corolla", year: "2016", mileage: "85000", hack: "<script>" },
+  }, sellerTok);
+  ok("vehicle lot with specs created", !!vres.id);
+  db.prepare("UPDATE lots SET status='approved' WHERE id=?").run(vres.id);
+  const vdet = await get(`/lots/${vres.id}/detail`);
+  ok("specs stored and returned with schema", vdet.specs.make === "Toyota" && vdet.specs.year === "2016" && !vdet.specs.hack && Array.isArray(vdet.spec_schema));
+  const vsearch = await get("/lots/search?q=Corolla");
+  ok("spec text is searchable", vsearch.some((l) => l.id === vres.id));
 } finally {
   srv.kill();
 }

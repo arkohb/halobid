@@ -16,9 +16,15 @@ export default function Seller() {
   const [images, setImages] = useState([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [offers, setOffers] = useState([]);
+  const [schemas, setSchemas] = useState({});
+  const [specs, setSpecs] = useState({});
 
   const load = () => {
+    api.get("/config").then((r) => setSchemas(r.data.spec_schemas || {}));
     api.get("/seller/lots").then((r) => setLots(r.data));
+    api.get("/seller/offers").then((r) => setOffers(r.data)).catch(() => {});
     api.get("/events").then((r) => setEvents(r.data.filter((e) => e.status === "scheduled")));
   };
   useEffect(load, []);
@@ -31,9 +37,43 @@ export default function Seller() {
   };
   const removeImage = (i) => setImages(images.filter((_, idx) => idx !== i));
 
+  const relist = async (lotId) => {
+    const target = events[0];
+    if (!target) return setMsg("No upcoming event to relist into — ask HaloBid to schedule one.");
+    const chosen = window.prompt(
+      "Relist into which event?\n" + events.map((e, i) => `${i + 1}. ${e.title} — ${new Date(e.starts_at).toLocaleDateString()}`).join("\n") + "\n\nEnter a number:", "1");
+    const ev2 = events[Number(chosen) - 1];
+    if (!ev2) return;
+    try {
+      await api.post(`/lots/${lotId}/relist`, { event_id: ev2.id });
+      setMsg(`Relisted into ${ev2.title} — it's back on the lane.`);
+      load();
+    } catch (e) { setMsg(e.response?.data?.error || "Could not relist."); }
+  };
+
+  const startEdit = (l) => {
+    setEditingId(l.id);
+    try { setSpecs(l.specs ? JSON.parse(l.specs) : {}); } catch { setSpecs({}); }
+    setF({ event_id: l.event_id, title: l.title, description: l.description || "", start_price: l.start_price,
+           reserve_price: l.reserve_price || "", category: l.category || "Other", condition: l.condition || "Good",
+           defects: l.defects || "", buy_now_price: l.buy_now_price || "", location: l.location || "Ashanti" });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const withdraw = async (id) => {
+    if (!window.confirm("Withdraw this lot from the lane?")) return;
+    try { await api.delete(`/seller/lots/${id}`); setMsg("Lot withdrawn."); load(); }
+    catch (e) { setMsg(e.response?.data?.error || "Could not withdraw."); }
+  };
+
   const submit = async () => {
     setMsg(""); setBusy(true);
     try {
+      if (editingId) {
+        const { data } = await api.put(`/seller/lots/${editingId}`, { ...f, specs });
+        setMsg(data.back_to_review ? "Updated — the edit goes back through review before the lane." : "Lot updated.");
+        setEditingId(null); setF(EMPTY); setImages([]); setBusy(false); load();
+        return;
+      }
       // Tiny thumbnail keeps list pages fast — full photos load per lot
       let thumb = "";
       if (images[0]) {
@@ -45,10 +85,10 @@ export default function Seller() {
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
         thumb = c.toDataURL("image/jpeg", 0.6);
       }
-      await api.post("/seller/lots", { ...f, images, thumb });
+      await api.post("/seller/lots", { ...f, images, thumb, specs });
       setMsg("Item submitted — it will appear in the lane once approved.");
       setF(EMPTY);
-      setImages([]);
+      setImages([]); setSpecs({});
       load();
     } catch (e) { setMsg(e.response?.data?.error || "Could not submit item."); }
     setBusy(false);
@@ -60,7 +100,12 @@ export default function Seller() {
   return (
     <div className="max-w-5xl mx-auto px-4 py-10 grid lg:grid-cols-2 gap-8">
       <div className="card p-6 h-fit">
-        <h2 className="font-display text-2xl text-ink mb-4">List an item</h2>
+        <h2 className="font-display text-2xl text-ink mb-4">{editingId ? `Edit lot #${editingId}` : "List an item"}</h2>
+        {editingId && (
+          <button className="text-xs text-sand underline mb-3" onClick={() => { setEditingId(null); setF(EMPTY); }}>
+            ✕ Cancel editing — back to new listing
+          </button>
+        )}
         <label className="label">Auction event</label>
         <select className="input mb-4" value={f.event_id} onChange={(e) => setF({ ...f, event_id: e.target.value })}>
           <option value="">Choose an upcoming event</option>
@@ -71,7 +116,7 @@ export default function Seller() {
         <div className="grid grid-cols-2 gap-3 mb-4">
           <div>
             <label className="label">Category</label>
-            <select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+            <select className="input" value={f.category} onChange={(e) => { setF({ ...f, category: e.target.value }); setSpecs({}); }}>
               {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
             </select>
           </div>
@@ -82,6 +127,29 @@ export default function Seller() {
             </select>
           </div>
         </div>
+        {(schemas[f.category] || []).length > 0 && (
+          <div className="border border-gold/40 bg-gold/5 rounded-xl p-3 mb-4">
+            <p className="label !text-goldBright">{f.category === "Vehicles" ? "🚗 Vehicle details" : `${f.category} details`}</p>
+            <div className="grid grid-cols-2 gap-3">
+              {(schemas[f.category] || []).map((field) => (
+                <div key={field.key} className={field.type === "text" && !field.options && field.key === "vin" ? "col-span-2" : ""}>
+                  <label className="label">{field.label}</label>
+                  {field.type === "select" ? (
+                    <select className="input !py-2 text-sm" value={specs[field.key] || ""}
+                      onChange={(e) => setSpecs({ ...specs, [field.key]: e.target.value })}>
+                      <option value="">—</option>
+                      {field.options.map((o) => <option key={o}>{o}</option>)}
+                    </select>
+                  ) : (
+                    <input type={field.type} className="input !py-2 text-sm" placeholder={field.placeholder}
+                      value={specs[field.key] || ""}
+                      onChange={(e) => setSpecs({ ...specs, [field.key]: e.target.value })} />
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <label className="label">Item location (region)</label>
         <select className="input mb-4" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })}>
           {REGIONS.map((r) => <option key={r}>{r}</option>)}
@@ -121,11 +189,44 @@ export default function Seller() {
             <input type="number" className="input" value={f.buy_now_price} onChange={(e) => setF({ ...f, buy_now_price: e.target.value })} />
           </div>
         </div>
-        <button className="btn-gold w-full" disabled={busy} onClick={submit}>{busy ? "Uploading…" : "Submit for approval"}</button>
+        <button className="btn-gold w-full" disabled={busy} onClick={submit}>
+          {busy ? "Saving…" : editingId ? "Save changes" : "Submit for approval"}
+        </button>
         {msg && <p className="text-goldBright text-sm mt-3">{msg}</p>}
       </div>
 
       <div>
+        {!!offers.length && (
+          <div className="mb-6">
+            <h2 className="font-display text-2xl text-ink mb-3">💬 Offers on your items ({offers.length})</h2>
+            <div className="space-y-2">
+              {offers.map((o) => (
+                <div key={o.id} className="card p-4">
+                  <p className="text-ink font-semibold">{o.title}</p>
+                  <p className="text-sm text-sand">
+                    {o.buyer_name} offers <span className="font-mono font-bold text-goldBright">GH₵ {o.amount.toLocaleString()}</span>
+                    {" "}· starts GH₵ {o.start_price.toLocaleString()}{o.buy_now_price ? ` · ⚡ ${o.buy_now_price.toLocaleString()}` : ""}
+                    {o.status === "countered" && <span className="text-goldBright"> · you countered GH₵ {o.counter_amount.toLocaleString()}</span>}
+                  </p>
+                  {o.status === "pending" && (
+                    <div className="flex gap-2 mt-2">
+                      <button className="btn-gold !py-1.5 text-sm"
+                        onClick={() => window.confirm(`Accept GH₵ ${o.amount.toLocaleString()} and sell now?`) &&
+                          api.post(`/offers/${o.id}/respond`, { action: "accept" }).then(load)}>Accept</button>
+                      <button className="btn-ghost !py-1.5 text-sm"
+                        onClick={() => {
+                          const c = window.prompt("Counter at (GH₵):", String(Math.round(o.amount * 1.15)));
+                          if (c) api.post(`/offers/${o.id}/respond`, { action: "counter", counter_amount: c }).then(load).catch((e) => setMsg(e.response?.data?.error || "Counter failed"));
+                        }}>Counter</button>
+                      <button className="btn-ghost !py-1.5 text-sm"
+                        onClick={() => api.post(`/offers/${o.id}/respond`, { action: "decline" }).then(load)}>Decline</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <h2 className="font-display text-2xl text-ink mb-4">Your lots</h2>
         <div className="space-y-3">
           {lots.map((l) => (
@@ -135,7 +236,18 @@ export default function Seller() {
                   <p className="text-ink font-semibold">{l.title}</p>
                   <p className="text-sand text-sm">{l.event_title} · starts GH₵ {l.start_price}</p>
                 </div>
-                <span className={`tag ${l.status === "sold" ? "border-live text-live" : l.status === "approved" ? "border-gold text-goldBright" : l.status === "rejected" || l.status === "passed" ? "border-sold text-sold" : "border-line text-sand"}`}>{l.status}</span>
+                <div className="flex items-center gap-2">
+                  {["pending", "approved"].includes(l.status) && (
+                    <>
+                      <button className="btn-ghost !py-1 !px-2.5 text-xs" onClick={() => startEdit(l)}>Edit</button>
+                      <button className="btn-ghost !py-1 !px-2.5 text-xs" onClick={() => withdraw(l.id)}>Withdraw</button>
+                    </>
+                  )}
+                  {(l.status === "passed" || (l.status === "sold" && l.penalized === 1 && !l.paid)) && (
+                    <button className="btn-ghost !py-1 !px-2.5 text-xs" onClick={() => relist(l.id)}>↻ Relist</button>
+                  )}
+                  <span className={`tag ${l.status === "sold" ? "border-live text-live" : l.status === "approved" ? "border-gold text-goldBright" : l.status === "rejected" || l.status === "passed" ? "border-sold text-sold" : "border-line text-sand"}`}>{l.status}</span>
+                </div>
               </div>
               {l.status === "sold" && (
                 <div className="mt-2">

@@ -23,13 +23,22 @@ export default function Lot() {
   const [preMax, setPreMax] = useState("");
   const [msg, setMsg] = useState("");
   const [watched, setWatched] = useState(false);
+  const [cfg, setCfg] = useState(null);
+  const [offerAmt, setOfferAmt] = useState("");
+  const [myOffer, setMyOffer] = useState(null);
+  const [destRegion, setDestRegion] = useState("");
+  const [planBid, setPlanBid] = useState("");
 
   useEffect(() => {
     setImgIdx(0); setMsg("");
     api.get(`/lots/${lotId}/detail`)
       .then((r) => { setL(r.data); recordRecentlyViewed(r.data); })
       .catch((e) => setErr(e.response?.data?.error || "Lot not found."));
-    if (user) api.get("/watchlist").then((r) => setWatched(r.data.includes(Number(lotId)))).catch(() => {});
+    if (user) {
+      api.get("/watchlist").then((r) => setWatched(r.data.includes(Number(lotId)))).catch(() => {});
+      api.get(`/lots/${lotId}/my-offer`).then((r) => setMyOffer(r.data)).catch(() => {});
+    }
+    api.get("/config").then((r) => setCfg(r.data)).catch(() => {});
   }, [lotId]);
 
   const canTrade = user?.role === "bidder" && user.kyc_status === "approved" && user.status === "verified";
@@ -51,6 +60,23 @@ export default function Lot() {
     const { data } = await api.post(`/watchlist/${l.id}`);
     setWatched(data.watched);
   };
+  const makeOffer = async () => {
+    setMsg("");
+    try {
+      await api.post(`/lots/${l.id}/offers`, { amount: offerAmt });
+      setMsg("Offer sent — the seller can accept, counter, or decline.");
+      api.get(`/lots/${l.id}/my-offer`).then((r) => setMyOffer(r.data));
+      setOfferAmt("");
+    } catch (e) { setMsg(e.response?.data?.error || "Could not send offer."); }
+  };
+  const acceptCounter = async () => {
+    try {
+      await api.post(`/offers/${myOffer.id}/accept-counter`);
+      setMsg("Deal! The item is yours — pay from your dashboard within 48h.");
+      setMyOffer({ ...myOffer, status: "accepted" });
+    } catch (e) { setMsg(e.response?.data?.error || "Could not accept counter."); }
+  };
+
   const share = () => window.open(
     `https://wa.me/?text=${encodeURIComponent(`Check out ${l.title} on HaloBid — starts ${cedis(l.start_price)}! ${window.location.href}`)}`, "_blank");
 
@@ -97,6 +123,19 @@ export default function Lot() {
                 <span className="text-sold font-semibold">Declared faults:</span> <span className="text-ink">{l.defects}</span>
               </div>
             )}
+            {Object.keys(l.specs || {}).length > 0 && (
+              <div className="mt-5">
+                <p className="label">{l.category === "Vehicles" ? "🚗 Vehicle details" : "Item details"}</p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
+                  {(l.spec_schema || []).filter((f2) => l.specs[f2.key]).map((f2) => (
+                    <div key={f2.key} className="bg-cream/70 border border-line rounded-xl px-3 py-2">
+                      <p className="label !mb-0">{f2.label}</p>
+                      <p className="text-ink font-semibold break-words">{l.specs[f2.key]}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 text-sm">
               {[["Lot", `#${l.id}`], ["Condition", l.condition || "—"], ["Location", l.location || "—"], ["Category", l.category]].map(([k, v]) => (
                 <div key={k} className="bg-cream/70 border border-line rounded-xl px-3 py-2">
@@ -139,6 +178,63 @@ export default function Lot() {
                 )}
                 {l.buy_now_price && canTrade && l.event_status !== "live" && (
                   <button className="btn-ghost w-full mt-3" onClick={buyNow}>⚡ Buy It Now · {cedis(l.buy_now_price)}</button>
+                )}
+
+                {/* Make an Offer / counteroffer */}
+                {canTrade && l.event_status === "scheduled" && (
+                  <div className="mt-4 border-t border-line pt-3">
+                    {!myOffer || ["declined", "expired"].includes(myOffer.status) ? (
+                      <>
+                        <p className="label">Make the seller an offer</p>
+                        <div className="flex gap-2">
+                          <input type="number" className="input !py-2" placeholder="Your offer (GH₵)"
+                            value={offerAmt} onChange={(e) => setOfferAmt(e.target.value)} />
+                          <button className="btn-ghost !py-2 whitespace-nowrap" disabled={!offerAmt} onClick={makeOffer}>💬 Offer</button>
+                        </div>
+                      </>
+                    ) : myOffer.status === "pending" ? (
+                      <p className="text-sm text-goldBright">💬 Offer of {cedis(myOffer.amount)} sent — waiting on the seller.</p>
+                    ) : myOffer.status === "countered" ? (
+                      <div>
+                        <p className="text-sm text-ink">Seller countered at <span className="font-mono font-bold text-goldBright">{cedis(myOffer.counter_amount)}</span></p>
+                        <button className="btn-gold w-full mt-2 !py-2" onClick={acceptCounter}>Accept counter — buy it</button>
+                      </div>
+                    ) : (
+                      <p className="text-sm text-live">✓ Offer accepted — pay from your dashboard.</p>
+                    )}
+                  </div>
+                )}
+
+                {/* Fee calculator */}
+                {cfg && (
+                  <div className="mt-4 border-t border-line pt-3">
+                    <p className="label">Fee calculator</p>
+                    <input type="number" className="input !py-2" placeholder={`If you bid… (GH₵)`}
+                      value={planBid} onChange={(e) => setPlanBid(e.target.value)} />
+                    {Number(planBid) > 0 && (
+                      <p className="text-sm text-sand mt-1.5">
+                        Hammer {cedis(planBid)} + {cfg.buyer_fee_pct}% fee = <span className="font-mono font-bold text-goldBright">{cedis(planBid * (1 + cfg.buyer_fee_pct / 100))}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* HaloRide delivery estimate */}
+                {cfg && (
+                  <div className="mt-4 border-t border-line pt-3">
+                    <p className="label">🏍️ HaloRide delivery estimate</p>
+                    <select className="input !py-2" value={destRegion} onChange={(e) => setDestRegion(e.target.value)}>
+                      <option value="">Deliver to…</option>
+                      {cfg.regions.map((r) => <option key={r}>{r}</option>)}
+                    </select>
+                    {destRegion && (
+                      <p className="text-sm text-sand mt-1.5">
+                        Estimated <span className="font-mono font-bold text-goldBright">
+                          GH₵ {(destRegion === (l.location || "") ? cfg.delivery.same_region : cfg.delivery.cross_region).toLocaleString()}
+                        </span> · {destRegion === (l.location || "") ? "within" : "outside"} {l.location || "the item's region"} — final quote at booking.
+                      </p>
+                    )}
+                  </div>
                 )}
                 {!user && <Link to="/auth?mode=register" className="btn-gold w-full block text-center mt-4">Register to bid ›</Link>}
               </>

@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import api from "../api";
 
 export default function Admin() {
-  const [tab, setTab] = useState("users");
+  const [tab, setTab] = useState("overview");
+  const [stats, setStats] = useState(null);
   const [users, setUsers] = useState([]);
   const [lots, setLots] = useState([]);
   const [payouts, setPayouts] = useState([]);
   const [deliveries, setDeliveries] = useState([]);
-  const [ev, setEv] = useState({ title: "", description: "", starts_at: "" });
+  const [ev, setEv] = useState({ title: "", description: "", starts_at: "", repeat_weeks: 1 });
+  const [evList, setEvList] = useState([]);
   const [msg, setMsg] = useState("");
 
   const load = () => {
@@ -15,6 +17,8 @@ export default function Admin() {
     api.get("/admin/lots").then((r) => setLots(r.data));
     api.get("/admin/payouts").then((r) => setPayouts(r.data));
     api.get("/admin/deliveries").then((r) => setDeliveries(r.data));
+    api.get("/admin/stats").then((r) => setStats(r.data));
+    api.get("/events").then((r) => setEvList(r.data.filter((e) => e.status === "scheduled")));
   };
   useEffect(load, []);
 
@@ -24,8 +28,9 @@ export default function Admin() {
   const createEvent = async () => {
     setMsg("");
     try {
-      await api.post("/admin/events", { ...ev, starts_at: new Date(ev.starts_at).toISOString() });
-      setMsg("Event scheduled."); setEv({ title: "", description: "", starts_at: "" });
+      const { data } = await api.post("/admin/events", { ...ev, starts_at: new Date(ev.starts_at).toISOString() });
+      setMsg(data.count > 1 ? `Series scheduled — ${data.count} weekly lanes created.` : "Event scheduled.");
+      setEv({ title: "", description: "", starts_at: "", repeat_weeks: 1 });
     } catch (e) { setMsg(e.response?.data?.error || "Could not create event."); }
   };
 
@@ -35,12 +40,33 @@ export default function Admin() {
   return (
     <div className="max-w-5xl mx-auto px-4 py-10">
       <h1 className="font-display text-4xl text-ink mb-6">Auction house control</h1>
-      <div className="flex gap-2 mb-6">
-        {[["users", `KYC reviews (${pendingU.length})`], ["lots", `Approve lots (${pendingL.length})`], ["events", "Schedule event"], ["payouts", `Payouts (${payouts.filter((p) => p.escrow_status === "released" && !p.paid_out).length})`], ["deliveries", `HaloRide (${deliveries.filter((d) => d.status !== "delivered" && d.status !== "cancelled").length})`]].map(([k, t]) => (
+      <div className="flex gap-2 mb-6 flex-wrap">
+        {[["overview", "Overview"], ["users", `KYC reviews (${pendingU.length})`], ["lots", `Approve lots (${pendingL.length})`], ["events", "Schedule event"], ["payouts", `Payouts (${payouts.filter((p) => p.escrow_status === "released" && !p.paid_out).length})`], ["deliveries", `HaloRide (${deliveries.filter((d) => d.status !== "delivered" && d.status !== "cancelled").length})`]].map(([k, t]) => (
           <button key={k} onClick={() => setTab(k)}
             className={`rounded-xl px-4 py-2 border ${tab === k ? "border-gold text-goldBright" : "border-line text-sand"}`}>{t}</button>
         ))}
       </div>
+
+      {tab === "overview" && stats && (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[
+            ["GMV (paid sales)", `GH₵ ${stats.money.gmv.toLocaleString()}`, `${stats.money.paid_sales} sales`],
+            ["Fees earned", `GH₵ ${stats.money.fees_earned.toLocaleString()}`, "buyer premiums"],
+            ["Escrow held", `GH₵ ${stats.money.escrow_held.toLocaleString()}`, "awaiting release"],
+            ["Deposits held", `GH₵ ${stats.money.deposits_held.toLocaleString()}`, "bidder power backing"],
+            ["Sell-through", stats.sell_through === null ? "—" : `${stats.sell_through}%`, "sold vs passed"],
+            ["Traders", stats.users.total, `${stats.users.kyc_pending} KYC pending · ${stats.users.suspended} suspended`],
+            ["Live inventory", stats.lots.approved, `${stats.lots.pending} awaiting approval`],
+            ["Outcomes", `${stats.lots.sold} sold`, `${stats.lots.passed} passed — relist them`],
+          ].map(([t, v, d]) => (
+            <div key={t} className="card p-4">
+              <p className="label !mb-1">{t}</p>
+              <p className="font-mono font-bold text-2xl text-goldBright">{v}</p>
+              <p className="text-xs text-sand mt-0.5">{d}</p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {tab === "users" && (
         <div className="space-y-3">
@@ -81,6 +107,11 @@ export default function Admin() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                {l.status === "approved" && (
+                  <input type="number" title="Run order (lower runs first)" defaultValue={l.lot_order || 0}
+                    onBlur={(e) => api.post(`/admin/lots/${l.id}/order`, { lot_order: e.target.value })}
+                    className="input !w-20 !py-1 text-sm" aria-label="Run order" />
+                )}
                 <span className="tag border-line text-sand">{l.status}</span>
                 {l.status === "pending" && <>
                   <button className="btn-gold !py-1.5" onClick={() => setLot(l.id, "approved")}>Approve</button>
@@ -152,9 +183,13 @@ export default function Admin() {
           <input className="input mb-4" value={ev.title} onChange={(e) => setEv({ ...ev, title: e.target.value })} placeholder="Saturday Lane · Kumasi" />
           <label className="label">Description</label>
           <input className="input mb-4" value={ev.description} onChange={(e) => setEv({ ...ev, description: e.target.value })} placeholder="Electronics, phones and accessories" />
-          <label className="label">Date & time</label>
-          <input type="datetime-local" className="input mb-5" value={ev.starts_at} onChange={(e) => setEv({ ...ev, starts_at: e.target.value })} />
-          <button className="btn-gold" onClick={createEvent}>Schedule event</button>
+          <label className="label">Date & time (first lane)</label>
+          <input type="datetime-local" className="input mb-4" value={ev.starts_at} onChange={(e) => setEv({ ...ev, starts_at: e.target.value })} />
+          <label className="label">Repeat weekly for</label>
+          <select className="input mb-5" value={ev.repeat_weeks} onChange={(e) => setEv({ ...ev, repeat_weeks: Number(e.target.value) })}>
+            {[1, 2, 4, 8, 12].map((n) => <option key={n} value={n}>{n === 1 ? "Just once" : `${n} weeks (a consistent series)`}</option>)}
+          </select>
+          <button className="btn-gold" onClick={createEvent}>{ev.repeat_weeks > 1 ? "Schedule series" : "Schedule event"}</button>
           {msg && <p className="text-gold text-sm mt-3">{msg}</p>}
           <p className="text-sand/80 text-sm mt-4">To go live at start time: open the event's lane page and press "Open the lane".</p>
         </div>

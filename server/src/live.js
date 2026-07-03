@@ -79,7 +79,11 @@ function publicState(s) {
       start_price: l.start_price, final_price: l.final_price || null,
     })),
     currentBid: s.currentBid,
+    hasReserve: !!(lot && lot.reserve_price > 0),
+    reserveMet: !lot || !lot.reserve_price || (s.currentBid || 0) >= lot.reserve_price,
     nextBid: s.currentBid ? s.currentBid + nextIncrement(s.currentBid) : (lot ? lot.start_price : 0),
+    hasReserve: !!(lot && lot.reserve_price > 0),
+    reserveMet: !lot || !lot.reserve_price || (s.currentBid || 0) >= lot.reserve_price,
     leaderName: s.leaderName,
     leaderId: s.leaderId,
     bidCount: s.bidCount,
@@ -102,6 +106,18 @@ export function startEvent(io, eventId) {
   ).all(eventId);
   if (!lots.length) return { error: "No approved lots in this event." };
   db.prepare("UPDATE events SET status='live' WHERE id=?").run(eventId);
+  // ⭐ Tell watchers their watched lot's lane just went live
+  const lotIds = lots.map((l) => l.id);
+  const watchers = db.prepare(
+    `SELECT DISTINCT w.user_id, l.title FROM watchlist w JOIN lots l ON l.id=w.lot_id
+     WHERE w.lot_id IN (${lotIds.map(() => "?").join(",")})`
+  ).all(...lotIds);
+  const seen = new Set();
+  for (const w of watchers) {
+    if (seen.has(w.user_id)) continue;
+    seen.add(w.user_id);
+    notify(w.user_id, "⭐ Your watched lot is on the lane!", `The lane featuring ${w.title} is LIVE right now — jump in before it comes up.`, { sms: true });
+  }
   const s = {
     eventId, lots, idx: -1, phase: "pause",
     currentBid: null, leaderId: null, leaderName: null, bidCount: 0,
@@ -164,6 +180,14 @@ function closeLot(io, s) {
     lot.status = "passed";
   }
   s.lastResult = { title: lot.title, outcome, price: s.currentBid, winnerName: s.leaderName, winnerId: s.leaderId };
+  if (outcome === "sold") {
+    // Auction-lost notice for everyone who bid but didn't win
+    const losers = db.prepare(
+      "SELECT DISTINCT bidder_id FROM bids WHERE lot_id=? AND bidder_id!=?"
+    ).all(lot.id, s.leaderId || 0);
+    for (const { bidder_id } of losers)
+      notify(bidder_id, "Auction lost", `${lot.title} hammered at GH₵ ${s.currentBid.toLocaleString()} to another bidder. Similar lots are waiting on Browse.`);
+  }
   if (outcome === "sold" && s.leaderId)
     notify(s.leaderId, "You won the lot! 🎉",
       `${lot.title} is yours at GH₵ ${s.currentBid.toLocaleString()}. Pay from your dashboard to start the escrow.`, { sms: true });

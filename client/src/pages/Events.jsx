@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+
+function Countdown({ starts_at }) {
+  const ms = new Date(starts_at) - Date.now();
+  if (ms <= 0) return null;
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), d = Math.floor(h / 24);
+  const label = d >= 1 ? `${d}d ${h % 24}h` : h >= 1 ? `${h}h ${m}m` : `${m}m`;
+  return <span className="tag border-gold text-goldBright ml-2">opens in {label}</span>;
+}
 import api from "../api";
 
 export default function Events() {
@@ -20,6 +28,7 @@ export default function Events() {
                 <span className={`tag ${e.status === "live" ? "border-live text-live" : e.status === "ended" ? "border-line text-sand/50" : "border-gold text-goldBright"}`}>
                   {e.status}
                 </span>
+                {e.status === "scheduled" && <Countdown starts_at={e.starts_at} />}
               </div>
               <p className="text-sand text-sm mt-1">{e.description}</p>
               <p className="font-mono text-sm text-sand/80 mt-1">

@@ -87,12 +87,24 @@ addColumn("users", "payout_network TEXT");
 addColumn("users", "strikes INTEGER NOT NULL DEFAULT 0");
 addColumn("users", "deposit_total REAL NOT NULL DEFAULT 0");
 addColumn("lots", "location TEXT");
+addColumn("lots", "specs TEXT"); // category-specific details as JSON
+addColumn("events", "auto_start INTEGER NOT NULL DEFAULT 1");
+addColumn("events", "auto_flagged INTEGER NOT NULL DEFAULT 0");
 db.exec(`CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
   title TEXT NOT NULL,
   body TEXT,
   read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS offers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lot_id INTEGER NOT NULL,
+  buyer_id INTEGER NOT NULL,
+  amount REAL NOT NULL,
+  counter_amount REAL,
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | countered | accepted | declined | expired
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS live_state (

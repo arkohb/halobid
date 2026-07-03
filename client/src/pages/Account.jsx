@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import api from "../api";
 import { useAuth } from "../context/AuthContext";
 
@@ -7,6 +7,8 @@ export default function Account() {
   const [pw, setPw] = useState({ current_password: "", new_password: "" });
   const [payout, setPayout] = useState({ payout_momo: user.payout_momo || "", payout_network: user.payout_network || "MTN" });
   const [msg, setMsg] = useState("");
+  const [history, setHistory] = useState([]);
+  useEffect(() => { api.get("/payments/history").then((r) => setHistory(r.data)).catch(() => {}); }, []);
 
   const changePw = async () => {
     setMsg("");
@@ -53,6 +55,25 @@ export default function Account() {
         </div>
       )}
       {msg && <p className="text-goldBright text-sm text-center">{msg}</p>}
+
+      <div className="card p-6">
+        <h2 className="font-display text-2xl text-ink mb-4">Payment history</h2>
+        <div className="space-y-1.5 text-sm max-h-72 overflow-y-auto">
+          {history.map((p) => (
+            <div key={p.id} className="flex justify-between items-center border-b border-line/60 pb-1.5">
+              <div>
+                <p className="text-ink">{p.type === "deposit" ? "Bidder deposit" : p.lot_title || "Invoice"}</p>
+                <p className="text-sand text-xs font-mono">{new Date(p.created_at + "Z").toLocaleString("en-GH")} · {p.reference || "—"}</p>
+              </div>
+              <div className="text-right">
+                <p className="font-mono text-goldBright">GH₵ {p.amount.toLocaleString()}</p>
+                <span className={`tag !text-[10px] ${p.status === "success" ? "border-live text-live" : p.status === "refunded" ? "border-gold text-goldBright" : p.status === "failed" ? "border-sold text-sold" : "border-line text-sand"}`}>{p.status}</span>
+              </div>
+            </div>
+          ))}
+          {!history.length && <p className="text-sand">No payments yet.</p>}
+        </div>
+      </div>
     </div>
   );
 }

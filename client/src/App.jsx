@@ -19,6 +19,7 @@ import Terms from "./pages/Terms";
 import Account from "./pages/Account";
 import Lot from "./pages/Lot";
 import Results from "./pages/Results";
+import Watchlist from "./pages/Watchlist";
 
 function SplashGate() {
   const { user, farewell, completeSignOut } = useAuth();
@@ -55,6 +56,7 @@ export default function App() {
           <Route path="/store/:sellerId" element={<Store />} />
           <Route path="/lot/:lotId" element={<Lot />} />
           <Route path="/results" element={<Results />} />
+          <Route path="/watchlist" element={<Guard><Watchlist /></Guard>} />
           <Route path="/terms" element={<Terms />} />
           <Route path="/account" element={<Guard><Account /></Guard>} />
           <Route path="/live/:eventId" element={<Live />} />

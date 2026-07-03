@@ -19,6 +19,7 @@ export default function Navbar() {
             <Link to="/results" className="text-cream/80 hover:text-gold hidden sm:inline">Results</Link>
             {user ? (
               <>
+                <Link to="/watchlist" className="text-xl" aria-label="My watchlist">⭐</Link>
                 <NotificationsBell />
                 <Link to={dash} className="text-cream/80 hover:text-gold">Dashboard</Link>
                 <Link to="/account" className="text-cream/80 hover:text-gold">Account</Link>

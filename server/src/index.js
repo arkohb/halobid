@@ -16,6 +16,61 @@ const HALORIDE_URL = process.env.HALORIDE_URL || "https://haloride.app";
 const HALORIDE_WEBHOOK_SECRET = process.env.HALORIDE_WEBHOOK_SECRET || "";
 const BUYER_FEE_PCT = Number(process.env.BUYER_FEE_PCT || 5); // buyer premium on hammer price
 const CATEGORIES = ["Vehicles", "Phones & Electronics", "Fashion", "Home & Furniture", "Other"];
+
+// Category-specific listing details. type: text | number | select
+const SPEC_SCHEMAS = {
+  "Vehicles": [
+    { key: "make", label: "Make", type: "text", placeholder: "Toyota", primary: true },
+    { key: "model", label: "Model", type: "text", placeholder: "Corolla", primary: true },
+    { key: "year", label: "Year", type: "number", placeholder: "2016", primary: true },
+    { key: "mileage", label: "Mileage (km)", type: "number", placeholder: "85000", primary: true },
+    { key: "fuel", label: "Fuel", type: "select", options: ["Petrol", "Diesel", "Hybrid", "Electric"] },
+    { key: "transmission", label: "Transmission", type: "select", options: ["Automatic", "Manual"] },
+    { key: "body", label: "Body type", type: "select", options: ["Sedan", "SUV", "Pickup", "Hatchback", "Van/Bus", "Motorbike", "Truck", "Other"] },
+    { key: "color", label: "Color", type: "text", placeholder: "Silver" },
+    { key: "vin", label: "VIN / Chassis No.", type: "text", placeholder: "JTDBU4EE9A9123456" },
+    { key: "docs", label: "Documents", type: "select", options: ["Full documents", "Customs duty unpaid", "Salvage title", "No documents"] },
+    { key: "starts", label: "Starts & drives?", type: "select", options: ["Starts and drives", "Starts, doesn't drive", "Doesn't start"] },
+  ],
+  "Phones & Electronics": [
+    { key: "brand", label: "Brand", type: "text", placeholder: "Apple", primary: true },
+    { key: "model", label: "Model", type: "text", placeholder: "iPhone 13 Pro", primary: true },
+    { key: "storage", label: "Storage / Capacity", type: "text", placeholder: "256GB" },
+    { key: "battery", label: "Battery health / Power", type: "text", placeholder: "88%" },
+    { key: "accessories", label: "Accessories included", type: "text", placeholder: "Charger, case" },
+    { key: "warranty", label: "Warranty", type: "select", options: ["None", "Under 6 months", "6–12 months", "Over a year"] },
+  ],
+  "Fashion": [
+    { key: "brand", label: "Brand", type: "text", placeholder: "Nike", primary: true },
+    { key: "size", label: "Size", type: "text", placeholder: "42 / L", primary: true },
+    { key: "gender", label: "For", type: "select", options: ["Men", "Women", "Unisex", "Kids"] },
+    { key: "material", label: "Material", type: "text", placeholder: "Leather" },
+    { key: "tags", label: "New with tags?", type: "select", options: ["Yes", "No"] },
+  ],
+  "Home & Furniture": [
+    { key: "brand", label: "Brand / Maker", type: "text", placeholder: "Ashfoam", primary: true },
+    { key: "dimensions", label: "Dimensions", type: "text", placeholder: "200×90×85 cm", primary: true },
+    { key: "material", label: "Material", type: "text", placeholder: "Oak / fabric" },
+    { key: "power", label: "Power rating (appliances)", type: "text", placeholder: "1.5HP / 220V" },
+  ],
+  "Other": [
+    { key: "brand", label: "Brand / Maker", type: "text", placeholder: "", primary: true },
+    { key: "model", label: "Model / Type", type: "text", placeholder: "", primary: true },
+    { key: "notes", label: "Key details", type: "text", placeholder: "Anything a bidder must know" },
+  ],
+};
+function cleanSpecs(category, specs) {
+  const schema = SPEC_SCHEMAS[category] || SPEC_SCHEMAS.Other;
+  const allowed = new Set(schema.map((f) => f.key));
+  const out = {};
+  if (specs && typeof specs === "object") {
+    for (const [k, v] of Object.entries(specs)) {
+      if (allowed.has(k) && v !== "" && v !== null && v !== undefined)
+        out[k] = String(v).slice(0, 120);
+    }
+  }
+  return out;
+}
 const withFee = (n) => Math.round(n * (1 + BUYER_FEE_PCT / 100) * 100) / 100;
 
 seedAdmin();
@@ -132,11 +187,13 @@ app.post("/api/admin/users/:id/reset-password", auth, requireRole("admin"), (req
 const REGIONS = ["Greater Accra", "Ashanti", "Western", "Central", "Eastern", "Northern", "Volta", "Bono", "Upper East", "Upper West", "Other"];
 app.get("/api/config", (req, res) =>
   res.json({ buyer_fee_pct: BUYER_FEE_PCT, deposit_amount: DEPOSIT_AMOUNT, categories: CATEGORIES,
-             regions: REGIONS, power_mult: Number(process.env.POWER_MULT || 10) }));
+             regions: REGIONS, power_mult: Number(process.env.POWER_MULT || 10),
+             delivery: { same_region: Number(process.env.DELIVERY_SAME || 150), cross_region: Number(process.env.DELIVERY_CROSS || 300) },
+             spec_schemas: SPEC_SCHEMAS }));
 
 /* ---------- Public events ---------- */
 app.get("/api/events", (req, res) => {
-  const events = db.prepare("SELECT * FROM events ORDER BY starts_at").all();
+  const events = db.prepare("SELECT * FROM events WHERE status!='cancelled' ORDER BY starts_at").all();
   const count = db.prepare("SELECT COUNT(*) c FROM lots WHERE event_id=? AND status IN ('approved','sold','passed')");
   res.json(events.map((e) => ({ ...e, lot_count: count.get(e.id).c })));
 });
@@ -178,10 +235,18 @@ app.post("/api/admin/users/:id/kyc", auth, requireRole("admin"), (req, res) => {
 });
 
 app.post("/api/admin/events", auth, requireRole("admin"), (req, res) => {
-  const { title, description, starts_at } = req.body;
+  const { title, description, starts_at, repeat_weeks = 1, auto_start = 1 } = req.body;
   if (!title || !starts_at) return res.status(400).json({ error: "Title and date are required." });
-  const info = db.prepare("INSERT INTO events (title,description,starts_at) VALUES (?,?,?)").run(title, description || "", starts_at);
-  res.json({ id: info.lastInsertRowid });
+  const weeks = Math.min(12, Math.max(1, Number(repeat_weeks) || 1));
+  const base = new Date(starts_at);
+  const ids = [];
+  for (let w = 0; w < weeks; w++) {
+    const dt = new Date(base.getTime() + w * 7 * 24 * 3600 * 1000).toISOString();
+    const t = weeks > 1 ? `${title} · Week ${w + 1}` : title;
+    ids.push(db.prepare("INSERT INTO events (title,description,starts_at,auto_start) VALUES (?,?,?,?)")
+      .run(t, description || "", dt, auto_start ? 1 : 0).lastInsertRowid);
+  }
+  res.json({ ids, count: weeks });
 });
 app.get("/api/admin/lots", auth, requireRole("admin"), (req, res) => {
   res.json(db.prepare(
@@ -199,25 +264,135 @@ app.post("/api/admin/lots/:id/status", auth, requireRole("admin"), (req, res) =>
   res.json({ ok: true });
 });
 
+app.put("/api/admin/events/:id", auth, requireRole("admin"), (req, res) => {
+  const e = db.prepare("SELECT * FROM events WHERE id=? AND status='scheduled'").get(req.params.id);
+  if (!e) return res.status(400).json({ error: "Only scheduled events can be edited." });
+  const { title, description, starts_at, auto_start } = req.body;
+  db.prepare("UPDATE events SET title=?, description=?, starts_at=?, auto_start=?, auto_flagged=0, reminded=0 WHERE id=?")
+    .run(title || e.title, description ?? e.description, starts_at || e.starts_at,
+         auto_start === undefined ? e.auto_start : (auto_start ? 1 : 0), e.id);
+  res.json({ ok: true });
+});
+
+app.post("/api/admin/events/:id/cancel", auth, requireRole("admin"), (req, res) => {
+  const e = db.prepare("SELECT * FROM events WHERE id=? AND status='scheduled'").get(req.params.id);
+  if (!e) return res.status(400).json({ error: "Only scheduled events can be cancelled." });
+  db.prepare("UPDATE events SET status='cancelled' WHERE id=?").run(e.id);
+  const sellers = db.prepare("SELECT DISTINCT seller_id FROM lots WHERE event_id=? AND status IN ('pending','approved')").all(e.id);
+  for (const { seller_id } of sellers)
+    notify(seller_id, "Lane cancelled", `${e.title} was cancelled. Relist your items into another upcoming lane from your dashboard.`);
+  res.json({ ok: true });
+});
+
+app.post("/api/admin/lots/:id/order", auth, requireRole("admin"), (req, res) => {
+  db.prepare("UPDATE lots SET lot_order=? WHERE id=?").run(Number(req.body.lot_order) || 0, req.params.id);
+  res.json({ ok: true });
+});
+
+/* ---------- Relist (inventory recovery for passed / defaulted lots) ---------- */
+app.post("/api/lots/:id/relist", auth, (req, res) => {
+  const lot = db.prepare("SELECT * FROM lots WHERE id=?").get(req.params.id);
+  if (!lot) return res.status(404).json({ error: "Lot not found." });
+  const owner = req.user.id === lot.seller_id || req.user.role === "admin";
+  if (!owner) return res.status(403).json({ error: "Not your lot." });
+  const stranded = db.prepare("SELECT status FROM events WHERE id=?").get(lot.event_id)?.status === "cancelled"
+    && ["pending", "approved"].includes(lot.status);
+  const eligible = stranded || lot.status === "passed" || (lot.status === "sold" && lot.penalized === 1 && lot.paid === 0);
+  if (!eligible) return res.status(400).json({ error: "Only passed or defaulted lots can be relisted." });
+  const ev = db.prepare("SELECT id FROM events WHERE id=? AND status='scheduled'").get(req.body.event_id);
+  if (!ev) return res.status(400).json({ error: "Choose an upcoming event to relist into." });
+  const info = db.prepare(
+    `INSERT INTO lots (event_id,seller_id,title,description,image_url,images,thumb,start_price,reserve_price,
+                       category,condition,defects,buy_now_price,location,specs,status)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'approved')`
+  ).run(ev.id, lot.seller_id, lot.title, lot.description, lot.image_url, lot.images, lot.thumb,
+        lot.start_price, lot.reserve_price, lot.category, lot.condition, lot.defects, lot.buy_now_price, lot.location, lot.specs);
+  if (req.user.role === "admin")
+    notify(lot.seller_id, "Lot relisted", `${lot.title} has been relisted into an upcoming lane by HaloBid.`);
+  alertSavedSearches({ ...lot, id: info.lastInsertRowid });
+  res.json({ id: info.lastInsertRowid });
+});
+
+/* ---------- Admin stats overview ---------- */
+app.get("/api/admin/stats", auth, requireRole("admin"), (req, res) => {
+  const g = (sql, args = []) => db.prepare(sql).get(...args);
+  const gmvRow = g("SELECT COALESCE(SUM(final_price),0) v, COUNT(*) c FROM lots WHERE status='sold' AND paid=1");
+  const fees = g("SELECT COALESCE(SUM(p.amount - l.final_price),0) v FROM payments p JOIN lots l ON l.id=p.lot_id WHERE p.type='invoice' AND p.status='success'");
+  res.json({
+    users: {
+      total: g("SELECT COUNT(*) c FROM users WHERE role!='admin'").c,
+      kyc_pending: g("SELECT COUNT(*) c FROM users WHERE kyc_status='submitted'").c,
+      suspended: g("SELECT COUNT(*) c FROM users WHERE status='suspended'").c,
+    },
+    lots: {
+      pending: g("SELECT COUNT(*) c FROM lots WHERE status='pending'").c,
+      approved: g("SELECT COUNT(*) c FROM lots WHERE status='approved'").c,
+      sold: g("SELECT COUNT(*) c FROM lots WHERE status='sold'").c,
+      passed: g("SELECT COUNT(*) c FROM lots WHERE status='passed'").c,
+    },
+    money: {
+      gmv: gmvRow.v, paid_sales: gmvRow.c,
+      fees_earned: Math.round(fees.v * 100) / 100,
+      deposits_held: g("SELECT COALESCE(SUM(deposit_total),0) v FROM users").v,
+      escrow_held: g("SELECT COALESCE(SUM(final_price),0) v FROM lots WHERE escrow_status='held'").v,
+    },
+    sell_through: (() => {
+      const done = g("SELECT COUNT(*) c FROM lots WHERE status IN ('sold','passed')").c;
+      const sold = g("SELECT COUNT(*) c FROM lots WHERE status='sold'").c;
+      return done ? Math.round((sold / done) * 100) : null;
+    })(),
+  });
+});
+
 /* ---------- Seller ---------- */
 app.post("/api/seller/lots", auth, requireRole("seller"), (req, res) => {
   if (req.user.kyc_status !== "approved")
     return res.status(403).json({ error: req.user.kyc_submitted ? "Your KYC is still under review." : "Complete KYC verification before listing items." });
   if (req.user.status !== "verified") return res.status(403).json({ error: "Your account is awaiting verification." });
-  const { event_id, title, description, images, thumb, start_price, reserve_price, category, condition, defects, buy_now_price, location } = req.body;
+  const { event_id, title, description, images, thumb, start_price, reserve_price, category, condition, defects, buy_now_price, location, specs } = req.body;
   if (!event_id || !title || !start_price) return res.status(400).json({ error: "Event, title and starting price are required." });
   let imgs = Array.isArray(images) ? images.slice(0, 10) : [];
   imgs = imgs.filter((i) => typeof i === "string" && i.startsWith("data:image") && i.length < 2_000_000);
   const info = db.prepare(
-    `INSERT INTO lots (event_id,seller_id,title,description,image_url,images,thumb,start_price,reserve_price,category,condition,defects,buy_now_price,location)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO lots (event_id,seller_id,title,description,image_url,images,thumb,start_price,reserve_price,category,condition,defects,buy_now_price,location,specs)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(event_id, req.user.id, title, description || "", imgs[0] || "", JSON.stringify(imgs),
         typeof thumb === "string" && thumb.startsWith("data:image") && thumb.length < 120000 ? thumb : imgs[0] || "",
         Number(start_price), Number(reserve_price || 0),
         CATEGORIES.includes(category) ? category : "Other", condition || "", defects || "",
-        buy_now_price ? Number(buy_now_price) : null, location || "");
+        buy_now_price ? Number(buy_now_price) : null, location || "",
+        JSON.stringify(cleanSpecs(CATEGORIES.includes(category) ? category : "Other", specs)));
   res.json({ id: info.lastInsertRowid });
 });
+app.put("/api/seller/lots/:id", auth, requireRole("seller"), (req, res) => {
+  const lot = db.prepare(
+    `SELECT l.*, e.status estatus FROM lots l JOIN events e ON e.id=l.event_id WHERE l.id=? AND l.seller_id=?`
+  ).get(req.params.id, req.user.id);
+  if (!lot) return res.status(404).json({ error: "Lot not found." });
+  if (!["pending", "approved"].includes(lot.status) || lot.estatus !== "scheduled")
+    return res.status(400).json({ error: "This lot can no longer be edited." });
+  const { title, description, start_price, reserve_price, category, condition, defects, buy_now_price, location, specs } = req.body;
+  // Edits to an approved lot go back through review
+  db.prepare(
+    `UPDATE lots SET title=?, description=?, start_price=?, reserve_price=?, category=?, condition=?, defects=?, buy_now_price=?, location=?, specs=?, status='pending' WHERE id=?`
+  ).run(title || lot.title, description ?? lot.description, Number(start_price) || lot.start_price,
+        Number(reserve_price || 0), category || lot.category, condition ?? lot.condition,
+        defects ?? lot.defects, buy_now_price ? Number(buy_now_price) : null, location ?? lot.location,
+        JSON.stringify(cleanSpecs(category || lot.category, specs)), lot.id);
+  res.json({ ok: true, back_to_review: lot.status === "approved" });
+});
+
+app.delete("/api/seller/lots/:id", auth, requireRole("seller"), (req, res) => {
+  const lot = db.prepare(
+    `SELECT l.*, e.status estatus FROM lots l JOIN events e ON e.id=l.event_id WHERE l.id=? AND l.seller_id=?`
+  ).get(req.params.id, req.user.id);
+  if (!lot) return res.status(404).json({ error: "Lot not found." });
+  if (!["pending", "approved"].includes(lot.status) || lot.estatus !== "scheduled")
+    return res.status(400).json({ error: "This lot can no longer be withdrawn." });
+  db.prepare("UPDATE lots SET status='withdrawn' WHERE id=?").run(lot.id);
+  res.json({ ok: true });
+});
+
 app.get("/api/seller/lots", auth, requireRole("seller"), (req, res) => {
   releaseDueEscrow();
   res.json(db.prepare(
@@ -257,20 +432,21 @@ app.post("/api/escrow/:lotId/dispute", auth, (req, res) => {
 
 /* ---------- Browse & search ---------- */
 app.get("/api/lots/search", (req, res) => {
-  const { q = "", category = "", min = "", max = "", region = "" } = req.query;
+  const { q = "", category = "", min = "", max = "", region = "", offset = 0 } = req.query;
   let sql = `SELECT l.id, l.title, l.description, l.start_price, l.buy_now_price, l.category, l.condition,
-                    COALESCE(NULLIF(l.thumb,''), l.image_url) thumb, l.event_id, l.seller_id, l.location,
+                    COALESCE(NULLIF(l.thumb,''), l.image_url) thumb, l.event_id, l.seller_id, l.location, l.specs,
                     u.name seller_name, e.title event_title, e.starts_at, e.status event_status
              FROM lots l JOIN users u ON u.id=l.seller_id JOIN events e ON e.id=l.event_id
              WHERE l.status='approved' AND e.status!='ended'`;
   const args = [];
-  if (q) { sql += " AND (l.title LIKE ? OR l.description LIKE ?)"; args.push(`%${q}%`, `%${q}%`); }
+  if (q) { sql += " AND (l.title LIKE ? OR l.description LIKE ? OR l.specs LIKE ?)"; args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
   if (category) { sql += " AND l.category=?"; args.push(category); }
   if (region) { sql += " AND l.location=?"; args.push(region); }
   if (min) { sql += " AND l.start_price>=?"; args.push(Number(min)); }
   if (max) { sql += " AND l.start_price<=?"; args.push(Number(max)); }
-  sql += " ORDER BY e.starts_at, l.id LIMIT 60";
-  res.json(db.prepare(sql).all(...args));
+  sql += " ORDER BY e.starts_at, l.id LIMIT 60 OFFSET ?";
+  args.push(Math.max(0, Number(offset) || 0));
+  res.json(db.prepare(sql).all(...args).map((r) => ({ ...r, specs: r.specs ? JSON.parse(r.specs) : {} })));
 });
 
 /* ---------- Lot detail page ---------- */
@@ -295,9 +471,11 @@ app.get("/api/lots/:id/detail", (req, res) => {
      FROM lots l JOIN events e ON e.id=l.event_id
      WHERE l.category=? AND l.id!=? AND l.status='approved' AND e.status!='ended' ORDER BY l.id DESC LIMIT 4`
   ).all(lot.category, lot.id);
-  const { images, id_image, ...pub } = lot;
+  const { images, id_image, specs, ...pub } = lot;
   res.json({
     ...pub,
+    specs: specs ? JSON.parse(specs) : {},
+    spec_schema: SPEC_SCHEMAS[lot.category] || SPEC_SCHEMAS.Other,
     images: images ? JSON.parse(images) : lot.image_url ? [lot.image_url] : [],
     seller_rating: { count: rating.c, avg: rating.avg ? Math.round(rating.avg * 10) / 10 : null },
     bids, similar,
@@ -368,6 +546,118 @@ app.post("/api/lots/:id/buy-now", auth, (req, res) => {
   notify(lot.seller_id, "Sold via Buy It Now! ⚡", `${lot.title} sold instantly for GH₵ ${lot.buy_now_price.toLocaleString()}.`, { sms: true });
   notify(req.user.id, "You bought it! ⚡", `${lot.title} is yours — pay from your dashboard to start the escrow.`);
   res.json({ ok: true });
+});
+
+/* ---------- Make an Offer & counteroffers (Copart-style) ---------- */
+function sellLotViaOffer(lot, buyerId, price) {
+  db.prepare("UPDATE lots SET status='sold', final_price=?, winner_id=?, pay_deadline=datetime('now','+2 days') WHERE id=?")
+    .run(price, buyerId, lot.id);
+  db.prepare("INSERT INTO payments (user_id, lot_id, type, amount, status) VALUES (?,?, 'invoice', ?, 'pending')")
+    .run(buyerId, lot.id, withFee(price));
+  db.prepare("UPDATE offers SET status='expired' WHERE lot_id=? AND status IN ('pending','countered')").run(lot.id);
+}
+
+app.post("/api/lots/:id/offers", auth, (req, res) => {
+  const gate = tradeGate(req.user);
+  if (gate) return res.status(403).json({ error: gate });
+  const lot = db.prepare(
+    `SELECT l.*, e.status estatus FROM lots l JOIN events e ON e.id=l.event_id WHERE l.id=? AND l.status='approved'`
+  ).get(req.params.id);
+  if (!lot || lot.estatus !== "scheduled") return res.status(400).json({ error: "Offers close once the lane opens." });
+  const amount = Number(req.body.amount);
+  if (!amount || amount <= 0) return res.status(400).json({ error: "Enter a real offer amount." });
+  if (db.prepare("SELECT id FROM offers WHERE lot_id=? AND buyer_id=? AND status IN ('pending','countered')").get(lot.id, req.user.id))
+    return res.status(400).json({ error: "You already have an open offer on this lot." });
+  const info = db.prepare("INSERT INTO offers (lot_id, buyer_id, amount) VALUES (?,?,?)").run(lot.id, req.user.id, amount);
+  notify(lot.seller_id, "💬 New offer received",
+    `${req.user.name.split(" ")[0]} offered GH₵ ${amount.toLocaleString()} for ${lot.title}. Accept, counter, or decline from your dashboard.`, { sms: true });
+  res.json({ id: info.lastInsertRowid });
+});
+
+app.get("/api/seller/offers", auth, requireRole("seller"), (req, res) => {
+  res.json(db.prepare(
+    `SELECT o.*, l.title, l.start_price, l.buy_now_price, u.name buyer_name FROM offers o
+     JOIN lots l ON l.id=o.lot_id JOIN users u ON u.id=o.buyer_id
+     WHERE l.seller_id=? AND o.status IN ('pending','countered') ORDER BY o.id DESC`
+  ).all(req.user.id));
+});
+
+app.get("/api/lots/:id/my-offer", auth, (req, res) => {
+  res.json(db.prepare(
+    "SELECT * FROM offers WHERE lot_id=? AND buyer_id=? ORDER BY id DESC"
+  ).get(req.params.id, req.user.id) || null);
+});
+
+app.post("/api/offers/:id/respond", auth, requireRole("seller"), (req, res) => {
+  const o = db.prepare(
+    `SELECT o.*, l.seller_id, l.title, l.status lstatus FROM offers o JOIN lots l ON l.id=o.lot_id WHERE o.id=?`
+  ).get(req.params.id);
+  if (!o || o.seller_id !== req.user.id) return res.status(404).json({ error: "Offer not found." });
+  if (o.status !== "pending" || o.lstatus !== "approved") return res.status(400).json({ error: "This offer can no longer be actioned." });
+  const { action, counter_amount } = req.body;
+  if (action === "accept") {
+    const lot = db.prepare("SELECT * FROM lots WHERE id=?").get(o.lot_id);
+    db.prepare("UPDATE offers SET status='accepted' WHERE id=?").run(o.id);
+    sellLotViaOffer(lot, o.buyer_id, o.amount);
+    notify(o.buyer_id, "Offer accepted! 🎉", `Your GH₵ ${o.amount.toLocaleString()} offer on ${o.title} was accepted — pay within 48h from your dashboard.`, { sms: true });
+  } else if (action === "counter") {
+    const c = Number(counter_amount);
+    if (!c || c <= o.amount) return res.status(400).json({ error: "Counter must be above the buyer's offer." });
+    db.prepare("UPDATE offers SET status='countered', counter_amount=? WHERE id=?").run(c, o.id);
+    notify(o.buyer_id, "💬 Seller countered", `The seller countered your offer on ${o.title} at GH₵ ${c.toLocaleString()}. Accept it from the lot page.`);
+  } else {
+    db.prepare("UPDATE offers SET status='declined' WHERE id=?").run(o.id);
+    notify(o.buyer_id, "Offer declined", `Your offer on ${o.title} was declined — you can still bid when the lane opens.`);
+  }
+  res.json({ ok: true });
+});
+
+app.post("/api/offers/:id/accept-counter", auth, (req, res) => {
+  const o = db.prepare("SELECT * FROM offers WHERE id=? AND buyer_id=? AND status='countered'").get(req.params.id, req.user.id);
+  if (!o) return res.status(400).json({ error: "No counter to accept." });
+  const lot = db.prepare("SELECT * FROM lots WHERE id=? AND status='approved'").get(o.lot_id);
+  if (!lot) return res.status(400).json({ error: "This lot is no longer available." });
+  db.prepare("UPDATE offers SET status='accepted' WHERE id=?").run(o.id);
+  sellLotViaOffer(lot, o.buyer_id, o.counter_amount);
+  notify(lot.seller_id, "Counter accepted ✓", `${lot.title} sold at your GH₵ ${o.counter_amount.toLocaleString()} counter. Invoice sent to the buyer.`, { sms: true });
+  res.json({ ok: true });
+});
+
+/* ---------- Recommendations ---------- */
+app.get("/api/recommendations", auth, (req, res) => {
+  const cats = db.prepare(
+    `SELECT l.category c, COUNT(*) n FROM (
+       SELECT lot_id FROM watchlist WHERE user_id=$u
+       UNION ALL SELECT lot_id FROM bids WHERE bidder_id=$u
+       UNION ALL SELECT id FROM lots WHERE winner_id=$u
+     ) x JOIN lots l ON l.id=x.lot_id GROUP BY l.category ORDER BY n DESC LIMIT 3`
+  ).all({ u: req.user.id }).map((r) => r.c);
+  let rows;
+  if (cats.length) {
+    rows = db.prepare(
+      `SELECT l.id, l.title, l.start_price, l.buy_now_price, COALESCE(NULLIF(l.thumb,''), l.image_url) thumb
+       FROM lots l JOIN events e ON e.id=l.event_id
+       WHERE l.status='approved' AND e.status!='ended' AND l.category IN (${cats.map(() => "?").join(",")})
+         AND l.id NOT IN (SELECT lot_id FROM watchlist WHERE user_id=?)
+       ORDER BY l.id DESC LIMIT 8`
+    ).all(...cats, req.user.id);
+  } else {
+    rows = db.prepare(
+      `SELECT l.id, l.title, l.start_price, l.buy_now_price, COALESCE(NULLIF(l.thumb,''), l.image_url) thumb
+       FROM lots l JOIN events e ON e.id=l.event_id
+       WHERE l.status='approved' AND e.status!='ended' ORDER BY l.id DESC LIMIT 8`
+    ).all();
+  }
+  res.json(rows);
+});
+
+/* ---------- Payment history ---------- */
+app.get("/api/payments/history", auth, (req, res) => {
+  res.json(db.prepare(
+    `SELECT p.id, p.type, p.amount, p.status, p.reference, p.created_at, l.title lot_title
+     FROM payments p LEFT JOIN lots l ON l.id=p.lot_id
+     WHERE p.user_id=? ORDER BY p.id DESC LIMIT 50`
+  ).all(req.user.id));
 });
 
 /* ---------- Seller stores & ratings ---------- */
@@ -542,6 +832,16 @@ app.post("/api/notifications/read", auth, (req, res) => {
 app.get("/api/watchlist", auth, (req, res) => {
   res.json(db.prepare("SELECT lot_id FROM watchlist WHERE user_id=?").all(req.user.id).map((r) => r.lot_id));
 });
+app.get("/api/watchlist/lots", auth, (req, res) => {
+  res.json(db.prepare(
+    `SELECT l.id, l.title, l.start_price, l.buy_now_price, l.status, l.final_price, l.location, l.condition,
+            COALESCE(NULLIF(l.thumb,''), l.image_url) thumb,
+            e.id event_id, e.title event_title, e.starts_at, e.status event_status
+     FROM watchlist w JOIN lots l ON l.id=w.lot_id JOIN events e ON e.id=l.event_id
+     WHERE w.user_id=? ORDER BY e.starts_at, l.id`
+  ).all(req.user.id));
+});
+
 app.post("/api/watchlist/:lotId", auth, (req, res) => {
   const exists = db.prepare("SELECT id FROM watchlist WHERE user_id=? AND lot_id=?").get(req.user.id, req.params.lotId);
   if (exists) db.prepare("DELETE FROM watchlist WHERE id=?").run(exists.id);
@@ -751,6 +1051,23 @@ io.on("connection", (socket) => {
 });
 
 restoreLiveEvents(io);
+
+/* ---------- Lane consistency: auto-open scheduled lanes on time ---------- */
+setInterval(() => {
+  const due = db.prepare(
+    "SELECT * FROM events WHERE status='scheduled' AND auto_start=1 AND starts_at <= datetime('now')"
+  ).all();
+  for (const e of due) {
+    const ready = db.prepare("SELECT COUNT(*) c FROM lots WHERE event_id=? AND status='approved'").get(e.id).c;
+    if (ready > 0) {
+      const r = startEvent(io, e.id);
+      if (!r.error) notifyAdmins("🔴 Lane auto-opened", `${e.title} went live on schedule with ${ready} lots.`);
+    } else if (!e.auto_flagged) {
+      db.prepare("UPDATE events SET auto_flagged=1 WHERE id=?").run(e.id);
+      notifyAdmins("⚠️ Lane couldn't auto-open", `${e.title} reached its start time with no approved lots. Approve lots or open it manually.`);
+    }
+  }
+}, 30 * 1000);
 
 const PORT = process.env.PORT || 8080;
 server.listen(PORT, () => console.log(`HaloBid server on :${PORT}`));
