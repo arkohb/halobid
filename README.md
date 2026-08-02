@@ -81,3 +81,14 @@ Sign in as the seeded admin (env credentials) to verify users, approve lots, and
 ## Note before taking real money
 
 Holding buyer deposits and settling seller payouts can fall under Bank of Ghana payment-service rules (same Act 987 consideration as your escrow projects). Worth a regulatory check before going live with real funds.
+
+## Ship HaloBid as a real Android app (no browser)
+
+The PWA is already installable from Chrome, but to distribute an APK directly (WhatsApp, your site) or publish on Google Play:
+
+1. Deploy the latest client, then go to **pwabuilder.com**, paste `https://halobid.netlify.app`, and click **Package for Stores → Android**.
+2. Set Package ID to `com.halo.halobid`, app name **HaloBid**. Download the package — you get an `.apk` (share/sideload directly) and an `.aab` (upload to Google Play Console, one-time $25 developer fee).
+3. PWABuilder shows a **SHA-256 signing fingerprint**. Paste it into `client/public/.well-known/assetlinks.json` (replacing the placeholder), commit, and redeploy — this makes the Android app run fullscreen with no browser bar.
+4. Every future feature ships instantly: the app is a shell around the live site, so pushing to GitHub updates the installed app too. No re-publishing.
+
+iPhone users: **Share → Add to Home Screen** installs it today; a native App Store build (via Capacitor) is a later step if demand justifies Apple's $99/yr.
