@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.netlify.halobid.twa",
+        "sha256_cert_fingerprints": ["62:32:60:80:67:76:86:B4:99:AC:36:8A:48:42:78:04:76:E1:B7:6B:D3:B3:55:8B:8B:8E:0B:5F:17:BF:53:3C"]
+      }
+    }]
