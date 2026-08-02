@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import api from "../api";
 import KenteStrip from "../components/KenteStrip";
 
@@ -9,10 +10,18 @@ export default function Store() {
   const { sellerId } = useParams();
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
+  const [following, setFollowing] = useState(false);
+  const { user } = useAuth();
 
   useEffect(() => {
     api.get(`/store/${sellerId}`).then((r) => setD(r.data)).catch((e) => setErr(e.response?.data?.error || "Store not found."));
+    if (user) api.get("/follow/mine").then((r) => setFollowing(r.data.includes(Number(sellerId)))).catch(() => {});
   }, [sellerId]);
+
+  const toggleFollow = async () => {
+    const { data } = await api.post(`/follow/${sellerId}`);
+    setFollowing(data.following);
+  };
 
   if (err) return <p className="text-center text-sold py-16">{err}</p>;
   if (!d) return <p className="text-center text-sand py-16">Loading store…</p>;
@@ -27,6 +36,12 @@ export default function Store() {
             <p className="text-sand text-sm mt-1">Trading on HaloBid since {new Date(d.seller.created_at + "Z").toLocaleDateString("en-GH", { month: "long", year: "numeric" })}</p>
           </div>
           <div className="text-right">
+            {user && (
+              <button className={`${following ? "btn-ghost" : "btn-gold"} !py-1.5 mb-2`} onClick={toggleFollow}>
+                {following ? "✓ Following" : "+ Follow seller"}
+              </button>
+            )}
+            <br />
             {d.rating.avg
               ? <><p className="text-2xl"><Stars n={d.rating.avg} /></p><p className="text-sand text-sm">{d.rating.avg} · {d.rating.count} review{d.rating.count > 1 ? "s" : ""}</p></>
               : <p className="text-sand text-sm">No reviews yet</p>}

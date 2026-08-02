@@ -28,6 +28,8 @@ export default function Lot() {
   const [myOffer, setMyOffer] = useState(null);
   const [destRegion, setDestRegion] = useState("");
   const [planBid, setPlanBid] = useState("");
+  const [questions, setQuestions] = useState([]);
+  const [qText, setQText] = useState("");
 
   useEffect(() => {
     setImgIdx(0); setMsg("");
@@ -39,6 +41,7 @@ export default function Lot() {
       api.get(`/lots/${lotId}/my-offer`).then((r) => setMyOffer(r.data)).catch(() => {});
     }
     api.get("/config").then((r) => setCfg(r.data)).catch(() => {});
+    api.get(`/lots/${lotId}/questions`).then((r) => setQuestions(r.data)).catch(() => {});
   }, [lotId]);
 
   const canTrade = user?.role === "bidder" && user.kyc_status === "approved" && user.status === "verified";
@@ -77,6 +80,13 @@ export default function Lot() {
     } catch (e) { setMsg(e.response?.data?.error || "Could not accept counter."); }
   };
 
+  const askQuestion = async () => {
+    try {
+      await api.post(`/lots/${l.id}/questions`, { question: qText });
+      setQText(""); setMsg("Question sent — the seller will reply here.");
+      api.get(`/lots/${l.id}/questions`).then((r) => setQuestions(r.data));
+    } catch (e) { setMsg(e.response?.data?.error || "Could not send question."); }
+  };
   const share = () => window.open(
     `https://wa.me/?text=${encodeURIComponent(`Check out ${l.title} on HaloBid — starts ${cedis(l.start_price)}! ${window.location.href}`)}`, "_blank");
 
@@ -265,6 +275,29 @@ export default function Lot() {
               </ul>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Q&A */}
+      <div className="mt-10 card p-6">
+        <h2 className="font-display text-2xl text-ink mb-3">Questions & answers</h2>
+        {user && (
+          <div className="flex gap-2 mb-4">
+            <input className="input !py-2" placeholder="Ask the seller about this item…" maxLength={300}
+              value={qText} onChange={(e) => setQText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && qText && askQuestion()} />
+            <button className="btn-gold !py-2 whitespace-nowrap" disabled={!qText} onClick={askQuestion}>Ask</button>
+          </div>
+        )}
+        <div className="space-y-3">
+          {questions.map((q) => (
+            <div key={q.id} className="border-b border-line pb-2.5">
+              <p className="text-ink text-sm"><span className="text-sand">Q · {q.asker}:</span> {q.question}</p>
+              {q.answer
+                ? <p className="text-ink text-sm mt-1 pl-4 border-l-2 border-gold"><span className="text-goldBright">A · seller:</span> {q.answer}</p>
+                : <p className="text-sand text-xs mt-1 pl-4">Awaiting the seller's reply…</p>}
+            </div>
+          ))}
+          {!questions.length && <p className="text-sand text-sm">No questions yet — be the first to ask.</p>}
         </div>
       </div>
 

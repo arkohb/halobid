@@ -88,6 +88,7 @@ addColumn("users", "strikes INTEGER NOT NULL DEFAULT 0");
 addColumn("users", "deposit_total REAL NOT NULL DEFAULT 0");
 addColumn("lots", "location TEXT");
 addColumn("lots", "specs TEXT"); // category-specific details as JSON
+addColumn("lots", "promoted INTEGER NOT NULL DEFAULT 0");
 addColumn("events", "auto_start INTEGER NOT NULL DEFAULT 1");
 addColumn("events", "auto_flagged INTEGER NOT NULL DEFAULT 0");
 db.exec(`CREATE TABLE IF NOT EXISTS notifications (
@@ -97,6 +98,39 @@ db.exec(`CREATE TABLE IF NOT EXISTS notifications (
   body TEXT,
   read INTEGER NOT NULL DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lot_id INTEGER NOT NULL,
+  asker_id INTEGER NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS buyer_ratings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lot_id INTEGER NOT NULL UNIQUE,
+  buyer_id INTEGER NOT NULL,
+  seller_id INTEGER NOT NULL,
+  stars INTEGER NOT NULL,
+  comment TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS blocked_bidders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  seller_id INTEGER NOT NULL,
+  bidder_id INTEGER NOT NULL,
+  UNIQUE(seller_id, bidder_id)
+);
+CREATE TABLE IF NOT EXISTS follows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  seller_id INTEGER NOT NULL,
+  UNIQUE(user_id, seller_id)
+);
+CREATE TABLE IF NOT EXISTS lot_views (
+  lot_id INTEGER PRIMARY KEY,
+  views INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS offers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

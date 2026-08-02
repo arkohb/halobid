@@ -19,12 +19,19 @@ export default function Seller() {
   const [editingId, setEditingId] = useState(null);
   const [offers, setOffers] = useState([]);
   const [schemas, setSchemas] = useState({});
+  const [an, setAn] = useState(null);
+  const [qs, setQs] = useState([]);
+  const [blocked, setBlocked] = useState([]);
+  const [guide, setGuide] = useState(null);
   const [specs, setSpecs] = useState({});
 
   const load = () => {
     api.get("/config").then((r) => setSchemas(r.data.spec_schemas || {}));
     api.get("/seller/lots").then((r) => setLots(r.data));
     api.get("/seller/offers").then((r) => setOffers(r.data)).catch(() => {});
+    api.get("/seller/analytics").then((r) => setAn(r.data)).catch(() => {});
+    api.get("/seller/questions").then((r) => setQs(r.data)).catch(() => {});
+    api.get("/seller/blocked").then((r) => setBlocked(r.data)).catch(() => {});
     api.get("/events").then((r) => setEvents(r.data.filter((e) => e.status === "scheduled")));
   };
   useEffect(load, []);
@@ -112,7 +119,15 @@ export default function Seller() {
           {events.map((e) => <option key={e.id} value={e.id}>{e.title} — {new Date(e.starts_at).toLocaleDateString()}</option>)}
         </select>
         <label className="label">Item title</label>
-        <input className="input mb-4" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="iPhone 13 Pro · 256GB" />
+        <input className="input mb-1" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })}
+          onBlur={() => f.title.length > 2 && api.get("/price-guide", { params: { q: f.title.split(" ")[0], category: f.category } }).then((r) => setGuide(r.data)).catch(() => {})}
+          placeholder="iPhone 13 Pro · 256GB" />
+        {guide?.count > 0 && (
+          <p className="text-xs text-goldBright mb-3">
+            💡 Similar items sold for GH₵ {guide.low.toLocaleString()}–{guide.high.toLocaleString()} (median GH₵ {guide.median.toLocaleString()}, {guide.count} sales)
+          </p>
+        )}
+        <div className="mb-3" />
         <div className="grid grid-cols-2 gap-3 mb-4">
           <div>
             <label className="label">Category</label>
@@ -196,6 +211,75 @@ export default function Seller() {
       </div>
 
       <div>
+        {an && (
+          <div className="mb-6">
+            <h2 className="font-display text-2xl text-ink mb-3">📊 Your performance</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                ["Revenue", `GH₵ ${an.revenue.toLocaleString()}`],
+                ["Sold", `${an.sold} lots`],
+                ["Sell-through", an.sell_through === null ? "—" : `${an.sell_through}%`],
+                ["Followers", an.followers],
+              ].map(([t, v]) => (
+                <div key={t} className="card p-3">
+                  <p className="label !mb-0.5">{t}</p>
+                  <p className="font-mono font-bold text-lg text-goldBright">{v}</p>
+                </div>
+              ))}
+            </div>
+            <div className="card p-3 mt-3 text-sm">
+              <p className="label">Per-lot activity</p>
+              <div className="space-y-1 max-h-44 overflow-y-auto">
+                {an.lots.map((l) => (
+                  <div key={l.id} className="flex justify-between items-center gap-2 border-b border-line/60 pb-1">
+                    <span className="text-ink truncate flex-1">{l.promoted === 1 ? "★ " : ""}{l.title}</span>
+                    <span className="font-mono text-xs text-sand whitespace-nowrap">👁 {l.views} · ⭐ {l.watchers} · 🔨 {l.bids}</span>
+                    {l.status === "approved" && l.promoted === 0 && (
+                      <button className="btn-ghost !py-0.5 !px-2 text-[11px] whitespace-nowrap"
+                        onClick={() => api.post(`/seller/lots/${l.id}/promote`).then((r) => { window.location.href = r.data.url; })
+                          .catch((e) => setMsg(e.response?.data?.error || "Could not promote"))}>★ Promote</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!!qs.length && (
+          <div className="mb-6">
+            <h2 className="font-display text-2xl text-ink mb-3">❓ Questions to answer ({qs.length})</h2>
+            <div className="space-y-2">
+              {qs.map((q) => (
+                <div key={q.id} className="card p-3">
+                  <p className="text-ink text-sm"><span className="text-sand">{q.asker} on {q.title}:</span> {q.question}</p>
+                  <div className="flex gap-2 mt-2">
+                    <input className="input !py-1.5 text-sm" placeholder="Your answer…" id={`ans-${q.id}`} />
+                    <button className="btn-gold !py-1.5 text-sm" onClick={() => {
+                      const v = document.getElementById(`ans-${q.id}`).value;
+                      if (v) api.post(`/questions/${q.id}/answer`, { answer: v }).then(load);
+                    }}>Reply</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!!blocked.length && (
+          <div className="mb-6 text-sm">
+            <p className="label">Blocked bidders</p>
+            <div className="flex flex-wrap gap-2">
+              {blocked.map((b) => (
+                <span key={b.bidder_id} className="tag border-sold text-sold !normal-case flex items-center gap-1.5">
+                  {b.name}
+                  <button aria-label="Unblock" onClick={() => api.post(`/seller/blocked/${b.bidder_id}`).then(load)}>✕</button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         {!!offers.length && (
           <div className="mb-6">
             <h2 className="font-display text-2xl text-ink mb-3">💬 Offers on your items ({offers.length})</h2>
@@ -265,6 +349,17 @@ export default function Seller() {
                         ? <span className="text-sold">Buyer raised an issue — HaloBid is reviewing</span>
                         : <span className="text-sand">Buyer inspecting · funds in escrow{l.inspection_ends ? ` until ${new Date(l.inspection_ends + "Z").toLocaleDateString("en-GH")}` : ""}</span>}
                     </p>
+                  )}
+                  {l.paid === 1 && l.winner_id && (
+                    <div className="flex gap-2 mt-1.5">
+                      <button className="btn-ghost !py-0.5 !px-2 text-[11px]" onClick={() => {
+                        const st = window.prompt(`Rate ${l.winner_name} as a buyer (1-5 stars):`, "5");
+                        if (st) api.post("/buyer-ratings", { lot_id: l.id, stars: st, comment: window.prompt("Comment (optional):") || "" })
+                          .then(() => setMsg("Buyer rated.")).catch((e) => setMsg(e.response?.data?.error || "Already rated"));
+                      }}>★ Rate buyer</button>
+                      <button className="btn-ghost !py-0.5 !px-2 text-[11px]"
+                        onClick={() => api.post(`/seller/blocked/${l.winner_id}`).then(load)}>🚫 Block bidder</button>
+                    </div>
                   )}
                   {l.delivery_status && (
                     <p className="text-xs mt-1 text-goldBright">

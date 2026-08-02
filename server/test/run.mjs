@@ -185,6 +185,31 @@ try {
   ok("specs stored and returned with schema", vdet.specs.make === "Toyota" && vdet.specs.year === "2016" && !vdet.specs.hack && Array.isArray(vdet.spec_schema));
   const vsearch = await get("/lots/search?q=Corolla");
   ok("spec text is searchable", vsearch.some((l) => l.id === vres.id));
+
+  // Q&A
+  const qa = await post(`/lots/${vres.id}/questions`, { question: "Is the duty paid?" }, relog.token);
+  ok("buyer asks a question", qa.ok === true);
+  const pending = await get("/seller/questions", sellerTok);
+  ok("seller sees unanswered questions", pending.length >= 1);
+  const ans = await post(`/questions/${pending[0].id}/answer`, { answer: "Yes, fully cleared." }, sellerTok);
+  ok("seller answers", ans.ok === true);
+  const qlist = await get(`/lots/${vres.id}/questions`);
+  ok("answer shows publicly", qlist[0].answer.includes("cleared"));
+
+  // Blocking stops offers
+  const blk = await post(`/seller/blocked/${yawId}`, {}, sellerTok);
+  ok("seller blocks a bidder", blk.blocked === true);
+  const blockedOffer = await post(`/lots/${vres.id}/offers`, { amount: 40000 }, relog.token);
+  ok("blocked bidder can't offer", !!blockedOffer.error);
+  await post(`/seller/blocked/${yawId}`, {}, sellerTok); // unblock
+
+  // Follow + analytics + price guide
+  const fol = await post(`/follow/${seller}`, {}, relog.token);
+  ok("follow a seller", fol.following === true);
+  const an = await get("/seller/analytics", sellerTok);
+  ok("seller analytics", typeof an.revenue === "number" && Array.isArray(an.lots) && an.followers === 1);
+  const pg = await get("/price-guide?category=Vehicles", relog.token);
+  ok("price guidance endpoint", typeof pg.count === "number");
 } finally {
   srv.kill();
 }

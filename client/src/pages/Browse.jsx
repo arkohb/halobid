@@ -142,7 +142,10 @@ export default function Browse() {
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {lots.map((l) => (
           <div key={l.id} className="card overflow-hidden flex flex-col">
-            <Link to={`/lot/${l.id}`}>
+            <Link to={`/lot/${l.id}`} className="relative block">
+              {l.promoted === 1 && (
+                <span className="absolute top-2 left-2 z-10 bg-gold text-ink text-[10px] font-bold px-2 py-0.5 rounded-full">★ PROMOTED</span>
+              )}
               {l.thumb
                 ? <img src={l.thumb} alt={l.title} className="h-40 w-full object-cover" />
                 : <div className="h-40 bg-line/50 flex items-center justify-center text-sand/60">No photo</div>}

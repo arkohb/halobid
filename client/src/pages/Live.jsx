@@ -24,6 +24,8 @@ export default function Live() {
   const [myMax, setMyMax] = useState(null);
   const [watched, setWatched] = useState([]);
   const [celebrate, setCelebrate] = useState(null);
+  const [chat, setChat] = useState([]);
+  const [chatText, setChatText] = useState("");
   const [feePct, setFeePct] = useState(0);
   const soundRef = useRef(true);
   soundRef.current = soundOn;
@@ -37,12 +39,13 @@ export default function Live() {
     socket.emit("join_event", eventId);
     socket.on("auction_state", setS);
     socket.on("viewers", setViewers);
+    socket.on("chat", (m) => setChat((c) => [...c.slice(-60), m]));
     if (user) api.get("/watchlist").then((r) => setWatched(r.data)).catch(() => {});
     api.get("/config").then((r) => setFeePct(r.data.buyer_fee_pct)).catch(() => {});
     const t = setInterval(() => setNow(Date.now()), 250);
     const unlock = () => sounds.unlock();
     window.addEventListener("pointerdown", unlock, { once: true });
-    return () => { socket.off("auction_state", setS); socket.off("viewers", setViewers); clearInterval(t); window.removeEventListener("pointerdown", unlock); };
+    return () => { socket.off("auction_state", setS); socket.off("viewers", setViewers); socket.off("chat"); clearInterval(t); window.removeEventListener("pointerdown", unlock); };
   }, [eventId]);
 
   // Fetch gallery when the lot changes
@@ -129,6 +132,11 @@ export default function Live() {
   const payDeposit = async () => {
     const { data } = await api.post("/payments/init", { type: "deposit" });
     window.location.href = data.url;
+  };
+  const sendChat = () => {
+    if (!chatText.trim()) return;
+    getSocket().emit("chat", eventId, chatText, (r) => r?.error && setErr(r.error));
+    setChatText("");
   };
   const submitMax = () => {
     setErr("");
@@ -315,6 +323,31 @@ export default function Live() {
           </div>
         </div>
       </div>
+      {/* Live chat — eBay Live style */}
+      <div className="card mt-6 p-4">
+        <p className="label">💬 Lane chat</p>
+        <div className="h-40 overflow-y-auto space-y-1.5 text-sm mb-2 flex flex-col-reverse">
+          <div>
+            {chat.map((m, i) => (
+              <p key={i} className="py-0.5">
+                <span className={`font-semibold ${m.role === "admin" ? "text-sold" : m.role === "seller" ? "text-live" : "text-goldBright"}`}>
+                  {m.name}{m.role === "admin" ? " (auctioneer)" : m.role === "seller" ? " (seller)" : ""}:
+                </span>{" "}
+                <span className="text-ink">{m.text}</span>
+              </p>
+            ))}
+            {!chat.length && <p className="text-sand">Say hello — the auctioneer and sellers are listening.</p>}
+          </div>
+        </div>
+        {user ? (
+          <div className="flex gap-2">
+            <input className="input !py-2 text-sm" placeholder="Type a message…" maxLength={240}
+              value={chatText} onChange={(e) => setChatText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendChat()} />
+            <button className="btn-gold !py-2" onClick={sendChat}>Send</button>
+          </div>
+        ) : <p className="text-sand text-sm">Sign in to join the chat.</p>}
+      </div>
+
       {/* Run list — Copart's lane order with results */}
       {s.lotList?.length > 1 && (
         <div className="card mt-6 p-4">
