@@ -34,8 +34,8 @@ export default function Landing() {
     <div>
       {/* ── Search bar (Copart header-search style) ── */}
       <div className="bg-ink/95 border-t border-line/20">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex gap-2">
-          <input className="input !bg-cream flex-1" placeholder="Search inventory — iPhone, Corolla, sofa…"
+        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-col sm:flex-row gap-2">
+          <input className="input !bg-cream flex-1" placeholder="Search inventory…"
             value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} />
           <button className="btn-gold whitespace-nowrap" onClick={search}>🔍 Search</button>
         </div>
@@ -54,12 +54,12 @@ export default function Landing() {
       {/* ── Hero: headline + 1-2-3 + CTA, signature counter right ── */}
       <div className="max-w-6xl mx-auto px-4 pt-12 pb-10 grid lg:grid-cols-2 gap-10 items-center">
         <div>
-          <h1 className="font-display text-4xl md:text-5xl leading-tight text-ink">
+          <h1 className="font-display text-3xl sm:text-4xl md:text-5xl leading-tight text-ink">
             100% Online Live Auctions.<br />
             <span className="text-goldBright">{totalLots > 0 ? `${totalLots}+ lots` : "Phones, vehicles & more"}</span> on the lane — Ghana-wide. 🇬🇭
           </h1>
 
-          <div className="grid grid-cols-3 gap-4 mt-8">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mt-8">
             {[
               ["1", "Register", "Create your account and pass KYC — one ID, one trader.", registerLink],
               ["2", "Find", "Search the inventory, save alerts, and pre-bid before the lane opens.", "/browse"],

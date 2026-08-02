@@ -98,7 +98,7 @@ export default function Seller() {
   if (user.kyc_status === "submitted" || user.status !== "verified") return <Pending role="seller" />;
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-10 grid lg:grid-cols-2 gap-8">
+    <div className="max-w-5xl mx-auto px-4 py-8 grid lg:grid-cols-2 gap-6 lg:gap-8">
       <div className="card p-6 h-fit">
         <h2 className="font-display text-2xl text-ink mb-4">{editingId ? `Edit lot #${editingId}` : "List an item"}</h2>
         {editingId && (

@@ -170,7 +170,7 @@ export default function Live() {
 
   return (
     <Shell>
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-3">
           <span className="tag border-live text-live">● LIVE</span>
           <span className="text-sand text-sm">👀 {viewers} watching</span>
